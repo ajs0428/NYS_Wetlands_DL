@@ -1,0 +1,135 @@
+# Current results and decisions — factorial v4
+
+How to run things is in [README.md](README.md). This file records the latest results, the evidence for each decision, and what is still open. Every number should name its source file under `Models/*_v4/.../analysis/` (or the check that produced it).
+
+**Status (2026-12-16):** the code port is done and tested on CPU against a synthetic data root. Upstream data (the LiDAR gap, factorial-profile field patches, NWI 1×/2×/10× patches) is next. **No v4 cell has trained yet**, so §1–§5 are placeholders.
+
+---
+
+## 1. Feature factorial (LiDAR × leaf-off, field labels)
+*Pending.* Source: `Models/factorial_results_v4/<mode>/analysis/{factorial_summary,contrasts}.csv`. Report the LiDAR main effect, the leaf-off main effect and their interaction, paired by seed, as sign consistency (`n_better`/5) and mean Δ per metric (macro-F1, per-class IoU; binary WET IoU).
+
+## 2. Label-source gradient
+*Pending.* `nwi → nwiextra → nwiextra10 → nwifield → nwifield10 → flddeg → fld`, all on 33 ch and scored on the field test set. Source: same `contrasts.csv`.
+
+## 3. Architecture arms (U-Net / UNet3+ / mbfusion)
+*Pending.* Source: `Models/results_arch_fusion_v4/<mode>/analysis/{arch_compare_long,arch_contrasts,arch_cost}.csv`, including the row-normalized FSW→UPL confusion rate. Gate entropy per scale from TensorBoard.
+
+## 4. SHAP band importance
+*Pending.* Read the per-channel MEAN, not the SUM: Geomorph_local is 10 one-hot channels, so the SUM inflates it about 10×. Source: `*_shap_importance.json`.
+
+## 5. HUC inference
+*Pending.* `Data/HUC_DL_Predictions_v4/`. Probabilities from a focal-loss model are underconfident (Prod: T ≈ 0.35), so the `_probs.tif` outputs are uncalibrated and the class maps are what to use.
+
+**Sanity anchor for §1:** binary `fld_chmret_leafoff`'s seed mean should land near Prod p027's (WET IoU 0.729 on `test_hucs_v4`, from `NYS_Wetlands_Prod/CURRENT_RESULTS.md` §3). Three things legitimately differ: v4 adds the LiDAR fractions, selects on min val/loss, and trains 50 epochs. A large gap points to a port bug.
+
+---
+
+## 6. v4 changes vs v3
+
+### 6.1 Data
+| | v3 | v4 |
+|---|---|---|
+| Field patches | `R_Patches`, 1,126 patches, 47 HUC12s | the `R_Patches_Prod` footprints (2,035 patches, 118 HUC12s), rasterized with the `factorial` stack profile (Prod's 22 bands + 3 LiDAR fractions) |
+| NWI patches | built from `R_Patches_Vector_Reviewed` | rebuilt from `R_Patches_Vector_Prod`: 1× twins, 1× extras, ~8× extras |
+| Predictors | 20 bands → 29 ch, incl. DEM | 24 bands → **33 ch**: no DEM; + `hand`, `ndvi`, `ndwi`, `ndvi_lo`, `ndwi_lo` (Prod `prod21` + LiDAR fractions) |
+| Feature configs (nolidar_leafon / nolidar_leafoff / chmret_leafon / chmret_leafoff) | 21 / 25 / 25 / 29 ch | 23 / 29 / 27 / 33 ch |
+| Grid | 8 configs (+2 post-freeze) | 10 configs in the base grid (100 cells) + 20 arm cells |
+
+### 6.2 Processing
+| | v3 | v4 | Why |
+|---|---|---|---|
+| Scaling | global raster min/max (`--global-stats`) | **p1p99** over field non-test patches, clipped | bug, §7.1 |
+| `hand` | — | `log1p_min_max` | heavy right tail (Prod) |
+| Nodata | filled with 0 and trained on | any missing predictor → label 255; inputs filled with the band median; mask from **all 24 bands** in every config | bug, §7.3 |
+| Augmentation | noise and jitter on every channel, incl. one-hot | flips/rotations + noise and jitter on spectral channels only | bug, §7.2 |
+| Loss | weighted CE (focal γ 0) | weighted focal γ 2 (no Dice) | user decision, to match Prod's production objective |
+| Epochs / checkpoint | 50 / min val/loss | unchanged | Prod p023–p026: selection rules were ties |
+| Split | per-seed random field split, ratios 70/15/15 | frozen `test_hucs_v4` test set; val per seed = whole HUC12s sized by patches | shared test set with Prod; HUC12-level test |
+| Class weights, flddeg flip probability | measured over whole directories | test HUC12s excluded | bug, §7.4 |
+
+### 6.3 Code (all in `Python_Code_Analysis/DL_Pipeline_v2/`)
+- `dl_experiment_config.py`: v4 bands, `ALL_BANDS`, branch partition (terrain 17 / lidar 4 / leafon 6 / leafoff 6), split constants (`SPLIT_FILE`, `SPLIT_SHA256`, `NORM`).
+- `dl_patch_pools.py`: `field_huc_split` (frozen test + per-seed val by patches). It matches Prod's `resolve_split` exactly for seeds 0–4.
+- `dl_02_dataset.py`: Prod's dataset (by-name bands, p1p99, `predictor_invalid_mask`, spectral augmentation), plus the factorial's full-band mask (`mask_bands`).
+- `dl_04_train_lightning.py`: `best_epoch` = the selected epoch; journal carries norm, nodata policy, mask bands, augmentation, split file and hash, stats hashes.
+- `dl_make_config_stats.py`: p1p99 percentiles, test-excluded class weights, overwrite guard for stats used by trained cells.
+- `dl_preflight_check.py`: new checks [10]–[13] (split hash, Prod parity, value ranges, nodata share, stats consistency, terrain SD, test-pixel parity).
+- `dl_huc_stack.py`, `dl_06_predict.py`: Prod's inference core (HAND source, ortho-derived `ndvi_lo`/`ndwi_lo`, nodata written as nodata under p1p99). LiDAR fractions count as a required source for `chmret` checkpoints.
+- New `dl_check_patch_parity.py`.
+- Upstream (`NYS_Wetlands_Data`): `factorial` profile redefined in `huc_stack.R`; `PATCH_OUT_DIR` with a guard against overwriting `R_Patches_Prod`; `SRC_VECTOR_DIR` for the NWI extracts; HAND in `check_stack_ready.sh`.
+
+**Checks run on CPU (synthetic root: 114 real Prod field patches with synthetic LiDAR bands + synthetic NWI dirs):**
+- config self-check;
+- field split == Prod for seeds 0–4 (1456/312/267);
+- focal loss == Prod `build_loss("focal")` (C = 2: 0.55552; C = 4: 1.09160);
+- stats for both modes;
+- preflight green except the expected patch-count mismatch with `R_Patches_Prod`;
+- dataloaders at 23 and 33 ch;
+- forward passes for all three archs at 33 ch;
+- no leakage under either guard;
+- HUC stack window vs an on-disk Prod patch identical in all 22 bands (flowacc within 1e-6);
+- the R `factorial` profile builds the expected 25 bands.
+
+Lightning isn't on the CPU node, so the 1-epoch smoke cells (README §D.2) are the first full-trainer test.
+
+---
+
+## 7. Bugs found in v3 (fixed in v4)
+
+### 7.1 Global min/max squashed the terrain bands
+With global raster min/max, TPI_local, meanc_local and dmv_local occupied ~0.001 of [0, 1]. That is below both the augmentation noise (σ 0.01–0.03) and fp16 resolution near their values, so the model effectively could not see them.
+- **Evidence:** normalized SD on patches under the global JSON: TPI 0.00016, meanc 0.00089, dmv 0.00078.
+- **Under p1p99** (114-patch subset): 0.153, 0.159, 0.138.
+- Preflight [12] now requires SD ≥ 0.01 on the full set.
+- **Consequence for v3:** v3 SHAP and the LiDAR/leaf-off contrasts were computed with three terrain bands that carried almost no signal. Read v3's terrain conclusions with that in mind.
+
+### 7.2 Noise on one-hot channels
+Augmentation added Gaussian noise to the 10 Geomorph_local one-hot channels and to the terrain bands. v4 restricts noise and jitter to spectral channels.
+
+### 7.3 Nodata trained as 0
+Nodata pixels (water, edges, missing LiDAR returns) were filled with 0 and kept as labeled training pixels. In v4 they are ignore_index. The mask is built from all 24 bands in every config, so reduced configs are scored on exactly the same test pixels. Preflight [13] checks that the labeled test-pixel counts are identical across configs.
+
+### 7.4 Test labels in class weights and the flddeg flip rate
+- `dl_make_config_stats` counted class pixels over every patch in a directory, test patches included.
+- `flddeg`'s flip probability was measured over the whole directory.
+- The stats builder and the trainer measured that flip probability differently: no size filter vs a modal-size filter.
+
+In v4 both exclude the test HUC12s and share one function (`dl_degrade_labels.measure_flip_prob`).
+
+### 7.5 `best_epoch` logged the last epoch
+The journal's `best_epoch` was `current_epoch` at the end of training, not the epoch the checkpoint came from. Nothing in `dl_08*` or the qmd reports it, so no v3 table changes. v4 reads it from the CSV log (`val/loss` idxmin).
+
+### Audit: not bugs
+- SHAP SUM vs MEAN handling is band-name driven and holds at 33 ch.
+- `nwi_field_twin()` strips one `NWI_` prefix, which is correct for Prod's many `NWI_`-sourced field patches.
+- `dl_05b_evaluate_patches.py` and `dl_07_shap_analysis.ipynb` still use the legacy random split (`create_data_splits`). They are not part of the factorial and were left unchanged.
+
+---
+
+## 8. Retiring v3
+The code stays at tag `factorial-v3`; the v3 analysis CSVs are tracked in git at that tag. **The user runs every step below.** Never touch `Data/HUC_DL_Predictions_v2/cogs/`: the Prod webmap serves it.
+
+1. **Archive the small result files:**
+   ```bash
+   cd /ibstorage/anthony/NYS_Wetlands_DL && mkdir -p Models/archive
+   find Models/factorial_results_v3 Models/results_arch_v3 Models/results_arch_fusion_v3 \
+     \( -name metrics.json -o -name manifest.json -o -name confusion_matrix.csv -o -name training_log.json \
+        -o -name train.log -o -name '*_shap_importance.json' -o -path '*/analysis/*' -o -name gate_summary.json \) -type f \
+     | tar czf Models/archive/factorial_v3_results_small.tar.gz -T -
+   tar tzf Models/archive/factorial_v3_results_small.tar.gz | wc -l
+   tar czf Models/archive/factorial_v3_stats.tar.gz Data/Training_Data/stats Data/Training_Data/*normalization_stats*.json
+   ```
+2. **Delete, after checking the archives** (~1 TB):
+   - `Models/factorial_results_v3` (159 G), `Models/results_arch_v3` (15 G), `Models/results_arch_fusion_v3` (25 G)
+   - `Data/HUC_DL_Predictions_v3{,_masked,_mbfusion,_mbfusion_masked,_unet3plus,_unet3plus_masked}` (~520 G)
+   - v3 patch dirs before the Phase B sync: `Data/Training_Data/R_Patches` (4.5 G), `R_Patches_NWI` (4.5 G), `R_Patches_NWIextra` (4.7 G), `R_Patches_NWIextra10` (36 G)
+   - Older generations (optional): `R_Patches_Merged*`, `stats_v1`, `stats_v2`, `*_v1/_v2` master stats, `HUC_DL_Stacks_Extracted_Values.json` (v4 doesn't read it), and the v1/v2/patchcurve `Models/` trees.
+3. **git:** `git rm -r --cached Models/factorial_results_v3 Models/results_arch_v3 Models/results_arch_fusion_v3` (830 tracked files; the history keeps them).
+
+---
+
+## 9. Still open
+- **LiDAR gap:** 38 Prod HUC12s (6 of them test) need LiDAR metrics before the field patches can be built (README §A.1). A HUC12 without point-cloud coverage needs a decision before anything trains.
+- The NWIextra10 pool roughly doubles to ~16k patches, which about doubles the training time of the `nwiextra10` and `nwifield10` cells. Plan GPU reservations around that.
+- One Prod vector file has no `PatchGroup` column, so its patches get no NWI twin. The count will be known after the NWI build (preflight WARN).

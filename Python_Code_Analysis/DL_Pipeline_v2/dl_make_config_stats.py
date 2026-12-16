@@ -12,12 +12,18 @@ exactly that subset. `band_names` is kept as the FULL raster band list so band
 indices and the dataset's band-count filter still resolve against the real
 patches.
 
-Normalization master: the MULTICLASS production file (all 20 predictors, 29
-channels, weight_power 0.5) is the single normalization source for BOTH modes --
-its min/max come from a global raster scan (predictor-only, so mode-invariant),
-verified to cover the current patches. `--mode` only sets class metadata
-(class_names/label_remap via dl_band_config) and the output filename prefix; the
-separate binary master is no longer used (it drifted from the multiclass one).
+Normalization (v4, ported from NYS_Wetlands_Prod/prod/prod_make_stats.py):
+`p1p99`. Every min_max band is scaled by the 1st/99th percentile of the FIELD
+NON-TEST patches (R_Patches outside the frozen test_hucs_v4 HUC12s), clipped to
+[0, 1]; `hand` (log1p_min_max) by the same percentiles in log1p space; nodata is
+filled with the band's normalized median, and `nodata_policy: "mask"` makes the
+dataset mark any pixel missing ANY of `mask_bands` (= the full v4 band set,
+dl_experiment_config.ALL_BANDS) as ignore_index. The percentiles are computed ONCE
+and shared by every config and both modes, so a contrast never mixes scalings and
+no test pixel shapes them. This replaces v3's global raster min/max, which
+squeezed TPI/meanc/dmv into ~0.001 of [0, 1]. The multiclass master (dl_01) still
+supplies the band list, one-hot metadata and weight_power; `--mode` only sets
+class metadata and the output filename prefix.
 
 Class weights (v2): label sources live in SEPARATE directories (plan 4.1), each
 carrying a single `MOD_CLASS` band, so EVERY config's weights are recomputed by
@@ -35,9 +41,13 @@ stale when the patches were re-cut:
                    measured flip probability (dl_degrade_labels.degraded_class_counts),
                    so its weights reflect the NWI-degraded distribution.
 Counting folds multiclass->mode, so binary weights come from the same pixels.
-Weights are counted over the whole source (seed-independent, so one stats file
-serves all seeds); this aggregate prevalence is a deliberate, negligible
-approximation of the per-seed train split's and uses no test *learning*.
+Weights are counted over the whole source OUTSIDE the test HUC12s (v4; v3
+counted the whole directory), seed-independent so one stats file serves all
+seeds -- a negligible approximation of each seed's train split.
+
+Overwrite guard (v4): a stats file that a trained cell's manifest names is never
+rewritten with different content (identical reruns are a no-op); --force
+overrides.
 
 Usage:
     python dl_make_config_stats.py --config nwiextra_chmret_leafoff --mode multiclass
@@ -61,8 +71,110 @@ from dl_band_utils import (
 )
 from dl_experiment_config import (
     CONFIGS, config_bands, get_config, LABEL_SOURCE_ALIASES,
-    config_patch_dirs, FIELD_TEST_DIR,
+    config_patch_dirs, FIELD_TEST_DIR, ALL_BANDS, NORM, SPLIT_FILE, SPLIT_NAME,
+    huc12_of,
 )
+from dl_patch_pools import load_test_hucs
+
+PCTL_LO, PCTL_HI = 1.0, 99.0
+PCTL_PIXELS_PER_PATCH = 4000
+PCTL_SEED = 0
+
+
+def band_percentiles(files, band_list: list, per_patch: int = PCTL_PIXELS_PER_PATCH,
+                     seed: int = PCTL_SEED) -> dict:
+    """p1 / p50 / p99 per band over `files` (copied from prod_make_stats).
+
+    Pixels are sampled (fixed seed, up to `per_patch` valid pixels per band per
+    patch) so every patch contributes about equally and memory stays small.
+    Nodata = NaN or the raster's nodata value, as in the dataset.
+    """
+    rng = np.random.default_rng(seed)
+    samples = {b: [] for b in band_list}
+    for f in tqdm(files, desc="  percentiles", leave=False, disable=not sys.stderr.isatty()):
+        with rasterio.open(f) as src:
+            desc = list(src.descriptions)
+            nd = src.nodata
+            idx = [desc.index(b) + 1 for b in band_list]
+            data = src.read(idx).astype(np.float32)
+        for b, arr in zip(band_list, data):
+            v = arr[~np.isnan(arr)]
+            if nd is not None and not np.isnan(nd):
+                v = v[v != nd]
+            if v.size > per_patch:
+                v = rng.choice(v, per_patch, replace=False)
+            samples[b].append(v)
+    out = {}
+    for b in band_list:
+        v = np.concatenate(samples[b]) if samples[b] else np.array([], np.float32)
+        if v.size == 0:
+            raise ValueError(f"band {b!r}: no valid pixels in {len(files)} field non-test patches")
+        lo, med, hi = np.percentile(v, [PCTL_LO, 50.0, PCTL_HI])
+        out[b] = {"p_lo": float(lo), "p50": float(med), "p_hi": float(hi), "n": int(v.size)}
+    print(f"[pctl] {len(band_list)} bands from {len(files)} field non-test patches "
+          f"(<= {per_patch} px/band/patch, seed {seed})")
+    return out
+
+
+def apply_p1p99(s: dict, pctl: dict, n_files: int) -> None:
+    """Rewrite s["normalization"] in place for p1p99 (copied from prod_make_stats._apply_norm)."""
+    s["norm"] = NORM
+    for b, e in s["normalization"].items():
+        e = dict(e)
+        if e["method"] == "min_max":
+            lo, hi = pctl[b]["p_lo"], pctl[b]["p_hi"]
+            if not hi > lo:
+                raise ValueError(f"band {b!r}: p{PCTL_LO:g} == p{PCTL_HI:g} == {lo} -- degenerate")
+            e.update(min=lo, max=hi,
+                     fill=float(np.clip((pctl[b]["p50"] - lo) / (hi - lo), 0, 1)),
+                     note=f"Maps p{PCTL_LO:g}..p{PCTL_HI:g} of field non-test patches to [0, 1], clipped")
+        elif e["method"] == "log1p_min_max":
+            lo, med, hi = (float(np.log1p(max(pctl[b][k], 0.0))) for k in ("p_lo", "p50", "p_hi"))
+            if not hi > lo:
+                raise ValueError(f"band {b!r}: log1p percentiles degenerate ({lo})")
+            e.update(min=lo, max=hi, fill=float(np.clip((med - lo) / (hi - lo), 0, 1)),
+                     note=f"log1p, then maps p{PCTL_LO:g}..p{PCTL_HI:g} of field non-test patches "
+                          f"to [0, 1], clipped (min/max in log1p space)")
+        elif e["method"] == "shift_scale":
+            e["fill"] = float(np.clip((pctl[b]["p50"] + e["shift"]) / e["scale"], 0, 1))
+        # one_hot: a nodata pixel stays all-zero (no class)
+        s["normalization"][b] = e
+    s["nodata_policy"] = "mask"
+    s["mask_bands"] = list(ALL_BANDS)
+    s["percentiles"] = {
+        "split": SPLIT_NAME, "source_dir": FIELD_TEST_DIR, "n_patches": n_files,
+        "lo": PCTL_LO, "hi": PCTL_HI, "pixels_per_patch": PCTL_PIXELS_PER_PATCH,
+        "seed": PCTL_SEED, "bands": {b: pctl[b] for b in s["predictor_names"]},
+    }
+
+
+def stats_users(results_roots, fname: str) -> list:
+    """Manifests (under the v4 results roots) whose train_stats/eval_stats is fname."""
+    users = []
+    for root in results_roots:
+        for m in Path(root).glob("*/*/seed*/manifest.json"):
+            try:
+                d = json.loads(m.read_text())
+            except (OSError, json.JSONDecodeError):
+                continue
+            if fname in (d.get("train_stats"), d.get("eval_stats")):
+                users.append(m)
+    return users
+
+
+def guard_trained_stats(out: Path, text: str, results_roots, force: bool = False) -> None:
+    """Refuse to change a stats file that a trained v4 cell names (Prod's guard)."""
+    if not out.exists() or out.read_text() == text:
+        return
+    users = stats_users(results_roots, out.name)
+    if not users:
+        return
+    msg = (f"{out.name} would change, but {len(users)} trained cell(s) name it "
+           f"(e.g. {users[0].parent}). Their predictions would use different scaling "
+           f"than they trained on.")
+    if not force:
+        raise SystemExit(f"[error] {msg} Pass --force to overwrite anyway.")
+    print(f"[warn] --force: {msg}")
 
 
 def mode_class_meta(mode: str, band_config: dict):
@@ -135,7 +247,8 @@ def subset_stats(master: dict, cfg_name: str, cfg: dict, band_config: dict,
     out["predictor_names"] = active                       # <-- the subset
     out["in_channels"] = in_channels                      # recomputed
     out["normalization"] = {b: master["normalization"][b] for b in active}
-    out["band_statistics"] = {b: master["band_statistics"][b] for b in active}
+    out["band_statistics"] = {b: master["band_statistics"][b] for b in active
+                              if b in master.get("band_statistics", {})}
     out["classification_mode"] = mode
     out["class_names"] = class_names
     out["label_remap"] = {str(k): v for k, v in label_remap.items()} if label_remap else None
@@ -219,7 +332,7 @@ def recompute_label_stats(out: dict, patch_files, mode: str, band_config: dict,
     return out
 
 
-def config_source_files(data_root: Path, name: str) -> list:
+def config_source_files(data_root: Path, name: str, exclude_hucs: set = frozenset()) -> list:
     """All patch files supplying a config's TRAIN/VAL labels, across its dir(s).
 
     v2 counts MOD_CLASS over the config's own label directory(ies) rather than a
@@ -234,7 +347,7 @@ def config_source_files(data_root: Path, name: str) -> list:
         found = sorted(dpath.glob("*.tif"))
         if not found:
             raise ValueError(f"config '{name}': no .tif patches in {dpath}")
-        files += found
+        files += [f for f in found if huc12_of(f) not in exclude_hucs]
     return files
 
 
@@ -260,6 +373,11 @@ def main():
                         help="Build every config (flddeg is skipped -- gated on the degrade step)")
     parser.add_argument("--config-json", type=Path, default=None,
                         help="Path to dl_band_config.json (default: alongside this script)")
+    parser.add_argument("--results-roots", nargs="*", type=Path, default=None,
+                        help="Results roots whose manifests protect stats files "
+                             "(default: the three Models/*_v4 roots, mode level included)")
+    parser.add_argument("--force", action="store_true",
+                        help="Overwrite stats files that trained cells name")
     args = parser.parse_args()
 
     if not args.config and not args.all:
@@ -290,31 +408,37 @@ def main():
     # Sanity: the master must be the wp0.5 multiclass full-feature file.
     if wp != 0.5:
         print(f"[warn] master weight_power={wp} (expected 0.5)")
-    # Anchor against the registry rather than a literal: v3 moved the full set
-    # from 26 -> 29 channels (three added terrain metrics) and a hardcoded 26
-    # would have warned on every correct run.
-    full_set_channels = CONFIGS["fld_chmret_leafoff"]["channels"]
-    if master.get("in_channels") != full_set_channels:
-        print(f"[warn] master in_channels={master.get('in_channels')} "
-              f"(expected {full_set_channels} for full set)")
+    # v4: the master is dl_01 over every predictor band on the patches (DEM
+    # included, unused), so check coverage of the v4 band set, not a channel count.
+    lacking = [b for b in ALL_BANDS if b not in master.get("predictor_names", [])]
+    if lacking:
+        print(f"[warn] master lacks v4 band(s) {lacking} -- rerun dl_01 on the current R_Patches")
     if master.get("classification_mode") != "multiclass":
         print(f"[warn] norm-master classification_mode={master.get('classification_mode')} "
               f"(expected multiclass -- it is the normalization source for both modes)")
 
     names = [args.config] if args.config else list(CONFIGS)
     out_dir.mkdir(parents=True, exist_ok=True)
+    roots = args.results_roots
+    if roots is None:
+        roots = [project_root / "Models" / r / args.mode for r in
+                 ("factorial_results_v4", "results_arch_v4", "results_arch_fusion_v4")]
+
+    # p1p99 percentiles: ONE scan of the field non-test patches, shared by all
+    # configs and both modes (the test HUC12s come from the frozen split file).
+    test_hucs = load_test_hucs(SPLIT_FILE)
+    field_nontest = [f for f in sorted((args.data_root / FIELD_TEST_DIR).glob("*.tif"))
+                     if huc12_of(f) not in test_hucs]
+    missing_all = [b for b in ALL_BANDS if b not in raster_bands]
+    if missing_all:
+        parser.error(f"field patches lack v4 band(s) {missing_all}")
+    pctl = band_percentiles(field_nontest, list(ALL_BANDS))
 
     # flddeg degrade probability, measured once from field vs NWI wetland prevalence.
     flddeg_p = None
     if any(get_config(n)["label"] == "flddeg" for n in names):
-        from dl_degrade_labels import flip_prob
-        fld_mc = count_label_band(config_source_files(args.data_root, "fld_chmret_leafoff"),
-                                  "MOD_CLASS", 4, None)
-        nwi_mc = count_label_band(sorted((args.data_root / "R_Patches_NWI").glob("*.tif")),
-                                  "MOD_CLASS", 4, None)
-        fw = sum(fld_mc[i] for i in (0, 1, 2)) / sum(fld_mc.values())
-        nw = sum(nwi_mc[i] for i in (0, 1, 2)) / sum(nwi_mc.values())
-        flddeg_p = flip_prob(fw, nw)
+        from dl_degrade_labels import measure_flip_prob
+        flddeg_p, fw, nw, _, _ = measure_flip_prob(args.data_root)
         print(f"[flddeg] field_wet={fw:.4f} nwi_wet={nw:.4f} -> flip_prob={flddeg_p:.4f}")
 
     built, skipped = [], []
@@ -324,7 +448,8 @@ def main():
             out = subset_stats(master, name, cfg, band_config, raster_bands, mode=args.mode)
             # Every config's weights come from ITS OWN patch dir(s) on disk (never
             # the master's now-stale field weights); flddeg additionally degrades.
-            src_files = config_source_files(args.data_root, name)
+            apply_p1p99(out, pctl, len(field_nontest))
+            src_files = config_source_files(args.data_root, name, test_hucs)
             dp = flddeg_p if cfg["label"] == "flddeg" else None
             recompute_label_stats(out, src_files, args.mode, band_config, wp, degrade_p=dp)
         except (ValueError, FileNotFoundError) as e:
@@ -336,8 +461,9 @@ def main():
         base = stats_filename(args.mode, wp)
         fname = base.replace("_normalization_stats", f"_normalization_stats_{name}")
         out_path = out_dir / fname
-        with open(out_path, "w") as f:
-            json.dump(out, f, indent=2)
+        text = json.dumps(out, indent=2)
+        guard_trained_stats(out_path, text, roots, force=args.force)
+        out_path.write_text(text)
         built.append((name, out["in_channels"], out_path.name))
         src = " + ".join(config_patch_dirs(name))
         if cfg["label"] == "flddeg":

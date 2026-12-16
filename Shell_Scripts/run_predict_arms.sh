@@ -7,9 +7,9 @@
 # pasted correctly into a terminal; this is the same thing, checked in.
 #
 # The arm knobs it sets are the ones documented in EXECUTION.md Section 10:
-#   unet      -> base grid, Models/factorial_results_v3/<mode>
-#   unet3plus -> CELL_NAME=<config>_unet3plus, Models/results_arch_v3/<mode>
-#   mbfusion  -> CELL_NAME=<config>_mbfusion, Models/results_arch_fusion_v3/<mode>
+#   unet      -> base grid, Models/factorial_results_v4/<mode>
+#   unet3plus -> CELL_NAME=<config>_unet3plus, Models/results_arch_v4/<mode>
+#   mbfusion  -> CELL_NAME=<config>_mbfusion, Models/results_arch_fusion_v4/<mode>
 # The NETWORK is auto-detected from the checkpoint's .meta.json sidecar; only the
 # PATH needs pointing. Output dirs are arm-specific (the filename has no arch
 # token), but multiclass/binary safely share one dir -- dl_06b names by mode.
@@ -44,18 +44,18 @@ case "$MODE" in multiclass|binary) ;; *) echo "[error] mode must be multiclass|b
 case "$ARM" in
   unet)
     CELL_NAME="$CONFIG"
-    RESULTS_DIR="/app/Models/factorial_results_v3/$MODE"
-    OUT_DIR="/app/Data/HUC_DL_Predictions_v3"
+    RESULTS_DIR="/app/Models/factorial_results_v4/$MODE"
+    OUT_DIR="/app/Data/HUC_DL_Predictions_v4"
     ;;
   mbfusion)
     CELL_NAME="${CONFIG}_mbfusion"
-    RESULTS_DIR="/app/Models/results_arch_fusion_v3/$MODE"
-    OUT_DIR="/app/Data/HUC_DL_Predictions_v3_mbfusion"
+    RESULTS_DIR="/app/Models/results_arch_fusion_v4/$MODE"
+    OUT_DIR="/app/Data/HUC_DL_Predictions_v4_mbfusion"
     ;;
   unet3plus)
     CELL_NAME="${CONFIG}_unet3plus"
-    RESULTS_DIR="/app/Models/results_arch_v3/$MODE"
-    OUT_DIR="/app/Data/HUC_DL_Predictions_v3_unet3plus"
+    RESULTS_DIR="/app/Models/results_arch_v4/$MODE"
+    OUT_DIR="/app/Data/HUC_DL_Predictions_v4_unet3plus"
     ;;
   *) echo "[error] unknown arm '$ARM' (expected unet | mbfusion | unet3plus)"; exit 1 ;;
 esac

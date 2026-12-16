@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run_fld_chmret_leafoff.sh -- one config across all modes x seeds (factorial-v3 Phase 2.2 wrapper).
+# run_fld_chmret_leafoff.sh -- one config across all modes x seeds (factorial-v4 Phase 2.2 wrapper).
 # Thin: defers to the shared idempotent runner. Knobs: MODES, SEEDS + run_config.sh env.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

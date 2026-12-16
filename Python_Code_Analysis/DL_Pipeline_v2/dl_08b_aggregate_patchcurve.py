@@ -26,7 +26,7 @@ Two modes:
 2. ARCH COMPARISON (--arch-compare). Compares N architecture arms on ONE config,
    paired by seed (same seed -> same test patches -> an identical evaluation set
    for every arm). Each arm is `--arch-dir <name>=<root>`; the cell inside a root
-   is <config>_<name>, or plain <config> for the base grid. v3 runs three arms
+   is <config>_<name>, or plain <config> for the base grid. v3 and v4 run three arms
    (unet, unet3plus, mbfusion); two still works, and the deprecated
    --unet-dir/--unet3plus-dir flags reproduce the v2 output.
 
@@ -52,12 +52,12 @@ subtree (…_v2/<mode> is added by run_config.sh).
 Usage:
   # patch curve (v2)
   python dl_08b_aggregate_patchcurve.py --results-dir Models/results_patchcurve_v2/multiclass
-  # arch comparison (v3, three arms)
+  # arch comparison (v4, three arms)
   python dl_08b_aggregate_patchcurve.py --arch-compare \
       --config fld_chmret_leafoff --mode multiclass \
-      --arch-dir unet=Models/factorial_results_v3 \
-      --arch-dir unet3plus=Models/results_arch_v3 \
-      --arch-dir mbfusion=Models/results_arch_fusion_v3
+      --arch-dir unet=Models/factorial_results_v4 \
+      --arch-dir unet3plus=Models/results_arch_v4 \
+      --arch-dir mbfusion=Models/results_arch_fusion_v4
 """
 
 import argparse
@@ -562,7 +562,7 @@ def main() -> None:
     # arch-compare args
     ap.add_argument("--config", type=str, help="[arch-compare] config name")
     ap.add_argument("--arch-dir", action=_ArchDirAction, metavar="NAME=PATH", default=None,
-                    help="[arch-compare] one arm, repeatable: --arch-dir mbfusion=Models/results_arch_fusion_v3")
+                    help="[arch-compare] one arm, repeatable: --arch-dir mbfusion=Models/results_arch_fusion_v4")
     ap.add_argument("--mode", type=str, choices=["multiclass", "binary"], default=None,
                     help="[arch-compare] appended to each arm's root if not already there")
     ap.add_argument("--baseline", type=str, default=None,

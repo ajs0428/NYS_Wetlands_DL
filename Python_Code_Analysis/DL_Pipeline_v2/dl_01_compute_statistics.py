@@ -18,13 +18,14 @@ Paths are resolved relative to the project root (NYS_Wetlands_DL/), so this can
 be run from anywhere once the env is active (`source .venv/bin/activate` or
 `conda activate wetland-cnn`).
 
-Production master for the factorial experiment -- full 17-predictor set (26
-channels), sqrt-inverse class weights, min/max overridden by the global
-full-raster stats from R (NYS_Wetlands_Data/DL_Extract_Normalize_Stats_FullRasters.R):
+Master for the factorial experiment (v4) -- scans every predictor band on the
+field patches (DEM included, though no config uses it), sqrt-inverse class
+weights. v4 passes NO --global-stats: dl_make_config_stats.py replaces every
+min_max / log1p_min_max entry with the p1p99 percentiles of the field non-test
+patches, so the patch-derived min/max written here are placeholders only:
 
     python Python_Code_Analysis/DL_Pipeline_v2/dl_01_compute_statistics.py \
       --patches-dir   Data/Training_Data/R_Patches \
-      --global-stats  Data/Training_Data/HUC_DL_Stacks_Extracted_Values.json \
       --weight-power  0.5
 
 The output path is derived from the active mode and --weight-power, so the above
@@ -39,15 +40,14 @@ weighting the experiment fixes across every run.
 was parsed, so a --weight-power 0.5 run silently wrote the un-suffixed file and
 left the real _wp0.5 master stale. It is now resolved after parsing.)
 
-Success check: stdout should show "Overrode min/max with global stats for: [...]"
-listing the min_max bands. "Warning: No global stats for min_max bands: [...]"
-instead means the band-name keys in the global JSON did not match -- the
-override did NOT apply.
+(--global-stats is kept for the legacy global_minmax regime: its success check
+is "Overrode min/max with global stats for: [...]".)
 
 This master is the source the per-config stats are carved from. After (re)running
-it, re-derive the 8 per-config files and re-gate:
-    python Python_Code_Analysis/DL_Pipeline_v2/dl_make_config_stats.py --all
-    python Python_Code_Analysis/DL_Pipeline_v2/dl_preflight_check.py --require-all-labels
+it, re-derive the per-config files for both modes and re-gate:
+    python Python_Code_Analysis/DL_Pipeline_v2/dl_make_config_stats.py --all --mode multiclass
+    python Python_Code_Analysis/DL_Pipeline_v2/dl_make_config_stats.py --all --mode binary
+    python Python_Code_Analysis/DL_Pipeline_v2/dl_preflight_check.py
 
 Run `python dl_01_compute_statistics.py --help` for the full flag list.
 """
@@ -280,6 +280,15 @@ def compute_statistics(patches_dir: Path, output_path: Path, config_path: Path =
                 "class_range": norm_method["class_range"],
                 "note": f"One-hot encode to {norm_method['num_classes']} channels"
             }
+        elif method == "log1p_min_max":
+            # min/max stored in LOG space: log1p(max(x, 0)); monotone, so the log
+            # of the raw extremes is the extreme of the logs (ported from Prod).
+            normalization[band_name] = {
+                "method": "log1p_min_max",
+                "min": float(np.log1p(max(band_mins[band_name], 0.0))),
+                "max": float(np.log1p(max(band_maxs[band_name], 0.0))),
+                "note": "log1p, then maps to [0, 1] (min/max in log1p space)"
+            }
         else:
             normalization[band_name] = {
                 "method": "min_max",
@@ -298,10 +307,16 @@ def compute_statistics(patches_dir: Path, output_path: Path, config_path: Path =
                 norm_entry["max"] = global_stats[band_name]["max"]
                 norm_entry["note"] = "Maps to [0, 1] (global raster min/max)"
                 overridden.append(band_name)
+            elif norm_entry["method"] == "log1p_min_max" and band_name in global_stats:
+                norm_entry["min"] = float(np.log1p(max(global_stats[band_name]["min"], 0.0)))
+                norm_entry["max"] = float(np.log1p(max(global_stats[band_name]["max"], 0.0)))
+                norm_entry["note"] = "log1p, then maps to [0, 1] (log1p of the global raster min/max)"
+                overridden.append(band_name)
 
         missing = [
             name for name in normalization
-            if normalization[name]["method"] == "min_max" and name not in global_stats
+            if normalization[name]["method"] in ("min_max", "log1p_min_max")
+            and name not in global_stats
         ]
         if missing:
             print(f"\nWarning: No global stats for min_max bands: {missing}")

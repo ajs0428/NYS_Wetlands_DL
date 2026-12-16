@@ -1,138 +1,246 @@
-# NYS Wetlands Deep Learning
+# NYS Wetlands DL — Factorial Experiment (v4)
 
-A deep learning pipeline for wetland semantic segmentation in New York State. The project uses a U-Net encoder-decoder architecture with residual blocks and squeeze-and-excitation (SE) attention, trained on multi-source remote sensing data (terrain, spectral indices, SAR, and NAIP imagery) to classify pixels into wetland categories. Training data is derived from the National Wetlands Inventory and organized by HUC12 watersheds for systematic processing across the state.
+A controlled benchmark of U-Net wetland segmentation for New York State. It isolates the effects of **LiDAR structure**, **leaf-off imagery**, **training-label source** (field vs NWI, incl. 2× and 10× NWI pools) and **classification mode**, and compares three **architectures** (U-Net, UNet3+, multi-branch fusion). It is the in-depth research counterpart of the single production model in `../NYS_Wetlands_Prod`, on the same patches, predictors, scaling and frozen test split.
 
-Two segmentation architectures are available, selected with `--arch` (default `unet`): the plain **U-Net** above, and **UNet3+** (`--arch unet3plus`), which adds full-scale skip connections and optional deep supervision. See the [pipeline README](Python_Code_Analysis/DL_Pipeline_v2/README.md#step-3-model-architecture-dl_03_unet_modelpy) for the trade-offs.
+**This file is the runbook (how to run things).** Results and the evidence behind decisions are in **[CURRENT_RESULTS.md](CURRENT_RESULTS.md)**. The design rationale is in [`factorial_experiment/PLAN.md`](Python_Code_Analysis/DL_Pipeline_v2/factorial_experiment/PLAN.md). The v1–v3 plans and runbooks are archived in `factorial_experiment/archive/`, and the v3 code is at tag `factorial-v3`.
 
-The pipeline supports two classification modes, toggled via `dl_band_config.json`:
+> **v4 replaces v3** (2026-12-16). v3 results are archived and removed, and v4 writes to the `*_v4` roots. See CURRENT_RESULTS.md §"v4 changes vs v3" for what changed and which v3 bugs it fixes.
 
-- **Multiclass** (default): Four classes — EMW, FSW, SSW, UPL
-- **Binary**: Two classes — WET (all wetland types merged) vs UPL (upland)
+---
 
-Binary mode remaps labels at runtime so both modes use the same training patches. See the [pipeline README](Python_Code_Analysis/DL_Pipeline_v2/README.md) for details.
+## 1. Concepts
 
-The loss function is configurable via CLI flags or notebook parameters. **Weighted cross-entropy** (`--focal-gamma 0 --dice-weight 0`) has produced the best results to date, outperforming hybrid Focal + Dice configurations. Alternative loss options (Focal Loss, Dice Loss, and hybrid combinations) are available — see the [pipeline README](Python_Code_Analysis/DL_Pipeline_v2/README.md#loss-function) for details and tuning guidelines.
+| Term | Meaning |
+|---|---|
+| **config** | `<label>_<lidar>_<spectral>`, one input/label combination. 10 configs. The single source of truth is `dl_experiment_config.py` (`--list`, `--emit <config> --mode <mode>`, no args = self-check). |
+| **mode** | `multiclass` (EMW / FSW / SSW / UPL) or `binary` (WET / UPL). Every config runs in both. |
+| **seed** | 0–4. Varies the train/val HUC12 draw and the initialization. Same seed ⇒ same train/val/test field split for every config. |
+| **split** | Frozen `test_hucs_v4` (14 HUC12s, 267 field patches), copied from Prod. Test is the same for **every** config, mode and seed. Val per seed is whole HUC12s sized to ~15% of the remaining patches. |
+| **cell** | One (config, mode, seed) training run. `Models/factorial_results_v4/<mode>/<config>/seed<k>/`. |
+| **stats** | One JSON per (config, mode) in `Data/Training_Data/stats/`. It holds normalization (p1p99, identical across configs) and class weights (from the config's own training pool, test HUC12s excluded). |
+| **arm** | Architecture. `unet` is the base grid; `unet3plus` and `mbfusion` run on `fld_chmret_leafoff` only. |
 
-Training patches are currently 256x256 pixels, but the pipeline is patch-size agnostic — the U-Net is fully convolutional and all dimensions are discovered at runtime. To use different patch sizes, just create patches at the desired size, set `PATCH_SIZE` accordingly for prediction, and retrain. The only constraint is that the patch size must be divisible by 2^depth (e.g., 16 for depth=4, 32 for depth=5).
+### Predictors (v4): 24 bands → 33 channels
+Prod's `prod21` set plus the three LiDAR return fractions. No DEM. The authoritative list is `dl_experiment_config.ALL_BANDS`.
 
-## Environment Setup
+| Group | Bands |
+|---|---|
+| Terrain (base) | slope_local, TPI_local, Geomorph_local (one-hot, 10 ch), meanc_local, dmv_local, flowacc, twi, hand |
+| Leaf-on NAIP (base) | r, g, b, nir, ndvi, ndwi |
+| LiDAR (`chmret`) | CHM, pct_below_1m, pct_1m_to_5m, pct_above_5m |
+| Leaf-off ortho (`leafoff`) | r_lo, g_lo, b_lo, nir_lo, ndvi_lo, ndwi_lo |
 
-**uv (recommended):**
+### Configs
 
-```bash
-uv sync                        # core dependencies (includes SHAP)
-uv sync --extra notebooks      # add Jupyter (ipykernel) for running notebooks
-source .venv/bin/activate
+| Config | ch | Label source (patch dirs) |
+|---|---|---|
+| `fld_nolidar_leafon` | 23 | field (`R_Patches`) |
+| `fld_nolidar_leafoff` | 29 | field |
+| `fld_chmret_leafon` | 27 | field |
+| `fld_chmret_leafoff` | **33** | field (full feature set; the channel anchor) |
+| `nwi_chmret_leafoff` | 33 | NWI twins of the field patches (`R_Patches_NWI`) |
+| `nwiextra_chmret_leafoff` | 33 | NWI twins ∪ ~1× extra same-HUC12 NWI (`+ R_Patches_NWIextra`) |
+| `nwiextra10_chmret_leafoff` | 33 | the above ∪ ~8× more NWI (`+ R_Patches_NWIextra10`), incl. HUC12s with no field patch |
+| `nwifield_chmret_leafoff` | 33 | field ∪ NWIextra |
+| `nwifield10_chmret_leafoff` | 33 | field ∪ NWIextra ∪ NWIextra10 |
+| `flddeg_chmret_leafoff` | 33 | field, degraded on the fly to NWI-like wetland prevalence |
+
+Every config is **evaluated on the field test set**. NWI "non-wetland" = UPL (class 3), and 255 = unlabeled.
+
+### Processing (identical in every cell)
+- **Scaling `p1p99`:** min_max bands are scaled to their 1st/99th percentile over the **field non-test patches** and clipped to [0, 1]. `hand` is scaled in log1p space. ndvi/ndwi/ndvi_lo/ndwi_lo use shift_scale from [−1, 1]. Geomorph_local is one-hot.
+- **Nodata → ignore:** a pixel missing any of the **24** bands gets label 255 and its inputs are filled with the band median. The mask is built from all 24 bands even in reduced configs, so every config scores the same test pixels.
+- **Loss:** weighted focal (γ 2, no Dice), class weights `^0.5`. 50 epochs, AdamW + ReduceLROnPlateau, checkpoint and early stop on min `val/loss`.
+- **Augmentation:** flips/rotations, plus noise and brightness jitter on the spectral channels only.
+- **Leakage guard:** `LEAKAGE_GUARD=huc12` (default) keeps every NWI patch in a test HUC12 out of train/val. `coord` (sensitivity) keeps only footprint twins out, so NWIextra-family patches inside test HUC12s may train. `dl_patch_pools.resolve_pools()` is the one place this lives.
+
+---
+
+## 2. Layout
+
+```
+Python_Code_Analysis/DL_Pipeline_v2/
+  dl_experiment_config.py        configs, bands, branch partition, split constants (source of truth)
+  dl_patch_pools.py              frozen test split + per-seed val + per-config pools + leakage guard
+  dl_01_compute_statistics.py    master stats (band discovery, raw min/max)
+  dl_make_config_stats.py        per-config x mode stats: p1p99 + class weights
+  dl_preflight_check.py          HARD GATE before GPU time
+  dl_check_patch_parity.py       v4 field patches == R_Patches_Prod (+ lidar fractions)
+  dl_02_dataset.py               dataset: by-name bands, p1p99, nodata mask, spectral augment
+  dl_03_*.py, dl_model_factory   unet / unet3plus / mbfusion
+  dl_04_train_lightning.py       trainer (evaluates on the test set at the end)
+  dl_06_predict.py, dl_06b_predict_huc.py, dl_huc_stack.py   HUC inference
+  dl_08_aggregate_factorial.py   base-grid aggregation;  dl_08b_* --arch-compare  arms
+  dl_09_shap_factorial.py        SHAP;  dl_11_export_gates.py  mbfusion gate rasters
+  dl_band_config.json            per-band normalization method, classes
+  factorial_experiment/PLAN.md   design (v4);  splits/  frozen test_hucs_v4.json (+ regions, sha256)
+Shell_Scripts/                   run_config.sh (one cell), run_factorial.sh, run_<config>.sh,
+                                 run_arch_*.sh, run_shap_factorial.sh, run_predict_*.sh,
+                                 rsync_push_v4.sh, rsync_results.sh, rsync_huc_sources.sh
+R_Code_Analysis/dl_10_Factorial_viz_R.qmd    figures
+Data/Training_Data/{R_Patches,R_Patches_NWI,R_Patches_NWIextra,R_Patches_NWIextra10,stats}/
+Models/{factorial_results_v4,results_arch_v4,results_arch_fusion_v4}/<mode>/...
+Data/HUC_DL_Predictions_v4/
 ```
 
-For CUDA-enabled PyTorch on HPC, add the appropriate index:
+`.gitignore` starts with a blanket `*`, so new files are invisible until whitelisted. Check with `git check-ignore -v --no-index <path>`.
 
+---
+
+## 3. Environment
+
+- **CPU node** (prep, stats, preflight, aggregation): `conda activate wetland-cnn` (`/workdir/ajs544/miniconda3/envs/wetland-cnn/bin/python`). It has no Lightning, so training and prediction run only in Docker.
+- **GPU node** (`cbsugpu09` / `cbsugpu10`): the `nys-wetlands-dl` Docker image, run with `docker1`. See §6.
+- **uv** (`uv sync`; add `--extra-index-url https://download.pytorch.org/whl/cu121` for CUDA) or the conda env file `Python_Code_Analysis/wetland-cnn-env.yml`.
+
+---
+
+## 4. Workflow
+
+`PIPE=Python_Code_Analysis/DL_Pipeline_v2`, run from the repo root unless noted.
+
+### A. Upstream data (`../NYS_Wetlands_Data`, SLURM)
+The v4 field patches are the `R_Patches_Prod` footprints (`R_Patches_Vector_Prod/`) rasterized with the `factorial` stack profile in `huc_stack.R` (= the prod profile + LiDAR). Run from `/ibstorage/anthony/NYS_Wetlands_Data`.
+
+1. **Close the LiDAR gap.** 38 Prod HUC12s (22 clusters, incl. 6 test HUC12s) have no LiDAR metrics, because Prod skips LiDAR. The list is in `factorial_experiment/lidar_gap_v4_pairs.txt`.
+   ```bash
+   C=49,76,79,80,81,83,93,100,103,125,126,132,142,146,161,186,199,200,201,216,232,235
+   bash Shell_Scripts/step_combined_master.sh $C lidar_ftp     # download tiles (resumable)
+   bash Shell_Scripts/step_combined_master.sh $C lidar         # per-HUC return-fraction rasters
+   bash Shell_Scripts/check_stack_ready.sh $C --profile factorial -o /ibstorage/anthony/tmp/v4_ready.txt
+   ```
+   If the tile download finds no coverage, refresh the indexes first (`download_lidar_indexes.R`, then `build_lidar_index.R`). **If any HUC12 has no point cloud at all, stop.** Dropping it changes the patch set and breaks comparability with Prod.
+2. **Field patches.** Rasterize to their own folder. `patch_out_dir()` refuses to write into `R_Patches_Prod/`.
+   ```bash
+   HUC_STACK_PROFILE=factorial PATCH_OUT_DIR=Data/Training_Data/R_Patches_Factorial/ \
+     sbatch Shell_Scripts/raster_chipspatches_dl.sh Data/Training_Data/R_Patches_Vector_Prod/ 1 vectors
+   ```
+3. **NWI vectors from the Prod footprints.** First move the v3 vector gpkgs aside (e.g. to `R_Patches_Vector_NWI_superseded_20261216/`, likewise for `NWIextra` and `NWIextra10`).
+   ```bash
+   export SRC_VECTOR_DIR=Data/Training_Data/R_Patches_Vector_Prod/
+   sbatch Shell_Scripts/nwi_in_patch_extract.sh 1                 # 1x twins  -> R_Patches_Vector_NWI/
+   sbatch Shell_Scripts/nwiextra_in_patch_extract.sh 1 x1         # 1x extras -> R_Patches_Vector_NWIextra/
+   # after x1 finishes (x10 avoids the x1 boxes):
+   COUNT_DIR=Data/Training_Data/R_Patches_Factorial/ \
+     sbatch Shell_Scripts/nwiextra_in_patch_extract.sh 1 x10      # ~8x more -> R_Patches_Vector_NWIextra10/
+   ```
+   One Prod vector file has no `PatchGroup` column and gets no twins. The preflight reports field patches without an NWI twin.
+4. **Rasterize the NWI vectors.** The factorial profile is the default for these dirs.
+   ```bash
+   for d in NWI NWIextra NWIextra10; do
+     HUC_STACK_PROFILE=factorial sbatch Shell_Scripts/raster_chipspatches_dl.sh Data/Training_Data/R_Patches_Vector_$d/ 1 vectors
+   done
+   ```
+No global min/max JSON is needed, because p1p99 comes from the patches.
+
+### B. Bring the data in (CPU node)
 ```bash
-uv sync --extra-index-url https://download.pytorch.org/whl/cu121
+D=/ibstorage/anthony/NYS_Wetlands_Data/Data/Training_Data; T=Data/Training_Data
+rsync -a --delete $D/R_Patches_Factorial/ $T/R_Patches/
+for d in NWI NWIextra NWIextra10; do rsync -a --delete $D/R_Patches_$d/ $T/R_Patches_$d/; done
+python $PIPE/dl_check_patch_parity.py          # basenames + 22 shared bands == R_Patches_Prod; lidar present
 ```
+`--delete` assumes the v3 patch dirs have been archived or removed (see CURRENT_RESULTS.md §"Retiring v3").
 
-**Conda** (alternative):
-
+### C. Stats and preflight (CPU node)
 ```bash
-conda env create -f Python_Code_Analysis/wetland-cnn-env.yml
-conda activate wetland-cnn
+python $PIPE/dl_experiment_config.py                                   # 23/29/27/33 + branch partition
+python $PIPE/dl_01_compute_statistics.py --patches-dir Data/Training_Data/R_Patches --weight-power 0.5
+python $PIPE/dl_make_config_stats.py --all --mode multiclass           # 10 files
+python $PIPE/dl_make_config_stats.py --all --mode binary               # 10 files
+python $PIPE/dl_patch_pools.py --seed 0                                # pool counts per config (test = 267)
+python $PIPE/dl_preflight_check.py                                     # must be GREEN
 ```
+- `dl_make_config_stats` refuses to overwrite a stats file that a trained v4 cell used (`--force` overrides; don't).
+- The preflight checks, among other things: the split sha256, field basenames == `R_Patches_Prod`, test HUC12s present, `hand ≥ 0`, indices in [−1, 1], per-band nodata share, p1p99 in every stats file with identical normalization, normalized TPI/meanc/dmv SD ≥ 0.01, and the same labeled test-pixel count across configs.
 
-Dependencies are defined in `pyproject.toml`.
+**Commit** the code before GPU time, so every manifest records a clean SHA.
 
-## Docker (BioHPC Deployment)
+### D. GPU runs (GPU node, in `tmux`)
+1. Push from the CPU node (see §6.1): `GPU_NODE=cbsugpu10.biohpc.cornell.edu bash Shell_Scripts/rsync_push_v4.sh [-n] [--with-image]`
+2. **Smoke test:** one cell per arch at 1 epoch into a scratch root:
+   ```bash
+   R="docker1 run --rm --gpus all --shm-size=8g --user $(id -u):$(id -g) -v /workdir/$USER/nys_wetlands:/app -e TMPDIR=/app/tmp"
+   $R -e EPOCHS=1 -e SEEDS=0 -e MODE=binary -e RESULTS_DIR=/app/Models/smoke_v4 nys-wetlands-dl bash Shell_Scripts/run_config.sh fld_chmret_leafoff 0
+   $R -e EPOCHS=1 -e SEEDS=0 -e MODE=binary -e RESULTS_DIR=/app/Models/smoke_v4_u3p nys-wetlands-dl bash Shell_Scripts/run_arch_compare.sh fld_chmret_leafoff
+   $R -e EPOCHS=1 -e SEEDS=0 -e MODE=binary -e RESULTS_DIR=/app/Models/smoke_v4_mbf nys-wetlands-dl bash Shell_Scripts/run_arch_fusion.sh fld_chmret_leafoff
+   ```
+3. **Base grid:** 10 configs × 2 modes × 5 seeds = 100 cells. Resumable: completed cells are skipped.
+   ```bash
+   $R nys-wetlands-dl bash Shell_Scripts/run_factorial.sh
+   ```
+4. **Architecture arms:** 2 arms × 2 modes × 5 seeds = 20 cells. The arm drivers take one `MODE` per call. Watch `train/gate_entropy/level*` for mbfusion (healthy ≈ 1.386).
+   ```bash
+   for m in multiclass binary; do
+     $R -e MODE=$m nys-wetlands-dl bash Shell_Scripts/run_arch_compare.sh fld_chmret_leafoff
+     $R -e MODE=$m nys-wetlands-dl bash Shell_Scripts/run_arch_fusion.sh  fld_chmret_leafoff
+   done
+   ```
+5. **Before teardown:** SHAP for both modes, mbfusion gate rasters, HUC predictions (§F).
 
-The project includes a Dockerfile for running on Cornell BioHPC GPU nodes. The image uses `pytorch/pytorch` with CUDA 11.8, compatible with all available GPU nodes (A40, A100, H100, A6000).
+Knobs go through `-e` (container paths, `/app/...`): `MODES`, `MODE`, `CONFIGS`, `SEEDS`, `EPOCHS`, `BATCH_SIZE` (16 base / 8 arms), `LEAKAGE_GUARD`, `RESULTS_DIR`, `STATS_DIR`, `DRY_RUN=1`. A host-side `VAR=x docker1 run …` does **not** reach the container.
 
-There are two ways to get the Docker image onto the HPC: build locally and transfer a tarball, or build directly on the HPC.
-
-### Option A: Build locally and transfer
-
+### E. Pull back and aggregate (CPU node)
 ```bash
-# Build for linux/amd64 (required even if developing on Apple Silicon)
-docker build --platform linux/amd64 -t nys-wetlands-dl .
-
-# Save as tarball
-docker save nys-wetlands-dl | gzip > nys-wetlands-dl.tar.gz
-
-# Transfer tarball to HPC
-scp nys-wetlands-dl.tar.gz <username>@<gpu-node>.biohpc.cornell.edu:/workdir/<labid>/
-
-# On the HPC: load the image
-docker1 load < /workdir/<labid>/nys-wetlands-dl.tar.gz
-docker1 tag nys-wetlands-dl biohpc_<labid>/wetland-dl
+SERVER="$USER@cbsugpu10.biohpc.cornell.edu:" \
+REMOTE_RESULTS="/workdir/$USER/nys_wetlands/Models/factorial_results_v4" \
+LOCAL_DEST="/ibstorage/anthony/NYS_Wetlands_DL/Models/factorial_results_v4" \
+  Shell_Scripts/rsync_results.sh --metrics-only       # repeat for results_arch_v4, results_arch_fusion_v4
+RESULTS_DIR=Models/factorial_results_v4/multiclass Shell_Scripts/run_aggregate.sh
+RESULTS_DIR=Models/factorial_results_v4/binary     Shell_Scripts/run_aggregate.sh
+for m in multiclass binary; do
+  python $PIPE/dl_08b_aggregate_patchcurve.py --arch-compare --config fld_chmret_leafoff --mode $m \
+    --arch-dir unet=Models/factorial_results_v4 --arch-dir unet3plus=Models/results_arch_v4 \
+    --arch-dir mbfusion=Models/results_arch_fusion_v4
+done
 ```
+Keep the `*.log` files: `train.log` is the only source of the GFLOPs column. Contrasts are paired by seed. At n=5 the credible summary is sign consistency (`n_better`/`n_seeds`), and no p-values are computed.
 
-### Option B: Build on the HPC
-
+### F. SHAP, gates, inference, figures
 ```bash
-# Transfer code to HPC
-rsync -av --exclude='.venv' --exclude='Data' --exclude='Models' --exclude='.git' \
-  "/path/to/NYS_Wetlands_DL/" \
-  <username>@<gpu-node>.biohpc.cornell.edu:/workdir/<labid>/nys_wetlands/
-
-# Or git clone directly on the HPC (Data/ and Models/ are gitignored)
-
-# Build on HPC
-cd /workdir/<labid>/nys_wetlands
-docker1 build -t biohpc_<labid>/wetland-dl .
+# GPU node, in the container:
+bash Shell_Scripts/run_shap_factorial.sh --results-dir Models/factorial_results_v4/multiclass
+bash Shell_Scripts/run_shap_factorial.sh --results-dir Models/factorial_results_v4/binary --mode binary   # --force on re-run
+bash Shell_Scripts/run_export_gates.sh
+# HUC maps: pull sources (incl. HUC_HAND, HUC_Ortho, LiDAR) to /workdir/$USER/NYS_Wetlands_Data, then
+SERVER="$USER@cbsulogin.biohpc.cornell.edu:" REMOTE_ROOT=/ibstorage/anthony/NYS_Wetlands_Data \
+  LOCAL_ROOT=/workdir/$USER/NYS_Wetlands_Data bash Shell_Scripts/rsync_huc_sources.sh --pairs Shell_Scripts/huc.txt
+bash Shell_Scripts/run_predict_factorial.sh fld_chmret_leafoff <cluster> <huc>   # -> Data/HUC_DL_Predictions_v4/
 ```
+SHAP writes band importance both summed over a band's channels and as a per-channel mean. The one-hot Geomorph_local is 10 channels, so the sum inflates it about 10×; read the mean. Focal-loss probabilities are underconfident (Prod needed T ≈ 0.35), so treat `_probs.tif` as uncalibrated. Class maps are unaffected.
 
-### Copy data from network storage
+Figures: render `R_Code_Analysis/dl_10_Factorial_viz_R.qmd` (R 4.4.3). It reads only the small CSV/JSON outputs.
 
+---
+
+## 5. Split reference
+- `factorial_experiment/splits/test_hucs_v4.json` was copied from `NYS_Wetlands_Prod/splits/` at Prod commit `0ae1c72`. Its sha256 is pinned in `dl_experiment_config.SPLIT_SHA256` and `splits/SOURCE.sha256`, and the preflight checks it. **Never edit it.** A new split means a new factorial version.
+- Field: test = the 14 HUC12s. Val = whole HUC12s drawn per seed to ~0.15/0.85 of the remaining patches (Prod's `_val_by_patches`). The rest is train. For seeds 0–4 this matches Prod's `resolve_split` exactly (1456 / 312 / 267 patches).
+- NWI pools inherit the field HUC12 partition. HUC12s with NWI but no field patch (the NWIextra10 spill) go to train/val only, as whole HUC12s (seed + 202).
+
+## 6. Running on the GPU node
+The GPU node has **no shared mount** to `/ibstorage`, and `/workdir` is local to each node. Rules: always use `docker1` (never bare `docker`), mount only paths under `/workdir/$USER`, and run long jobs in `tmux`. The node copy is `/workdir/$USER/nys_wetlands`, mounted at `/app`.
+
+### 6.1 Push
+`rsync_push_v4.sh` stages only what a run reads: code, `Shell_Scripts`, `stats/`, the four patch dirs, the splits, the HUC12 boundaries and a `.git_commit` stamp. A blanket `rsync -av` of the repo moves hundreds of GB of old models. In v4 `R_Patches_NWIextra10` alone is ~16k patches, so check the node's free space. Always restage, even if `/workdir/$USER/nys_wetlands` survived the last reservation.
+
+### 6.2 Docker image
 ```bash
-mkdir -p /workdir/<labid>/nys_wetlands/Data/Training_Data
-cp -r /network/mount/path/R_Patches /workdir/<labid>/nys_wetlands/Data/Training_Data/
-cp /network/mount/path/normalization_stats.json /workdir/<labid>/nys_wetlands/Data/Training_Data/
-
-mkdir -p /workdir/<labid>/nys_wetlands/Models
+# on a Docker host (amd64):
+docker build --platform linux/amd64 -t nys-wetlands-dl . && docker save nys-wetlands-dl | gzip > nys-wetlands-dl.tar.gz
+# push with rsync_push_v4.sh --with-image, then on the GPU node:
+docker1 load -i /workdir/$USER/nys-wetlands-dl.tar.gz
 ```
+`--shm-size=8g` is required, because the 64 MB default crashes DataLoader workers with a bus error. `--user $(id -u):$(id -g)` makes the outputs yours. Mounting the repo at `/app` keeps the scripts in step with the host copy.
 
-### Run training
+### 6.3 Monitoring
+`Shell_Scripts/run_tensorboard.sh`. BioHPC allows web ports 8009–8039. If TensorBoard reports duplicate plugins in a RHEL venv, remove `tb_env/lib64`.
 
-```bash
-docker1 run --gpus all --shm-size=8g \
-  -v /workdir/<labid>/nys_wetlands:/app \
-  biohpc_<labid>/wetland-dl
-```
+---
 
-> **Note:** `--shm-size=8g` increases shared memory from the default 64MB. PyTorch DataLoader workers use shared memory for IPC, and the default is too small for multi-worker training.
-
-> **Why mount the whole repo at `/app`?** The Dockerfile `COPY`s the scripts into the image at build time, so without a bind mount, `/app/Python_Code_Analysis/` inside the container is a frozen snapshot from the build. Edits to `dl_band_config.json`, training scripts, etc. on the host won't reach the container unless the repo is bind-mounted. Mounting the full tree keeps `git pull` on the host as the single source of truth and avoids silent script/config drift.
-
-### Other run modes
-
-```bash
-# Interactive shell
-docker1 run --gpus all --shm-size=8g -it \
-  -v /workdir/<labid>/nys_wetlands:/app \
-  biohpc_<labid>/wetland-dl /bin/bash
-
-# Run a specific script
-docker1 run --gpus all --shm-size=8g \
-  -v /workdir/<labid>/nys_wetlands:/app \
-  biohpc_<labid>/wetland-dl \
-  python Python_Code_Analysis/DL_Pipeline_v2/dl_05_evaluate.py
-```
-
-### Jupyter + TensorBoard
-
-BioHPC restricts web services to ports 8009–8039. Use `find_open_ports` on the HPC to check availability.
-
-```bash
-# Start container with ports in the allowed range (e.g., 8015 for TensorBoard, 8016 for Jupyter)
-docker1 run --gpus all --shm-size=8g -it \
-  -p 8015:8015 -p 8016:8016 \
-  -v /workdir/<labid>/nys_wetlands:/app \
-  biohpc_<labid>/wetland-dl /bin/bash
-
-# Inside the container:
-tensorboard --logdir Models/ --bind_all --port 8015 &
-jupyter lab --ip=0.0.0.0 --port=8016 --no-browser --allow-root
-```
-
-From the Cornell network (or VPN), open in your browser:
-- **Jupyter:** `http://<gpu-node>.biohpc.cornell.edu:8016`
-- **TensorBoard:** `http://<gpu-node>.biohpc.cornell.edu:8015`
-
-Note: BioHPC uses `docker1` instead of `docker`. Name images `biohpc_<labid>/...` to prevent automated cleanup. See [BioHPC Docker guide](https://biohpc.cornell.edu/Lab/userguide.aspx?a=software&i=340#c) for details.
+## 7. Decisions (evidence in CURRENT_RESULTS.md)
+- v4 replaces v3 rather than adding a version. v3 stays at tag `factorial-v3`.
+- Predictors are `prod21` + LiDAR return fractions (no DEM), to match Prod plus the factorial's LiDAR axis.
+- The objective is weighted focal, 50 epochs, min `val/loss`. Only Prod's *fixes* were ported (p1p99, spectral-only augmentation, nodata → ignore, `hand` log1p, `best_epoch` logging). Prod's loss and checkpoint experiments (p023–p026) were ties, not fixes.
+- Frozen `test_hucs_v4` for every cell, so the factorial and Prod share one test set.
+- No new analyses unless an audit finds a bug in the v3 analysis.

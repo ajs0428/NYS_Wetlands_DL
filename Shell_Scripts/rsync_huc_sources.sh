@@ -129,13 +129,14 @@ fi
 SSH_HOST="${SERVER%:}"
 
 # === SOURCE LAYOUT (mirrors huc_source_dirs() in huc_stack.R) ===
-KEYS="dem terr hydro chm naip ortho lidar"
+KEYS="dem terr hydro hand chm naip ortho lidar"   # v4: + hand (HAND)
 
 subdir_for() {
     case "$1" in
         dem)   echo "Data/TerrainProcessed/HUC_DEMs" ;;
         terr)  echo "Data/TerrainProcessed/HUC_TerrainMetrics" ;;
         hydro) echo "Data/TerrainProcessed/HUC_Hydro" ;;
+        hand)  echo "Data/TerrainProcessed/HUC_HAND" ;;
         chm)   echo "Data/CHMs/HUC_CHMs" ;;
         naip)  echo "Data/NAIP/HUC_NAIP_Processed" ;;
         ortho) echo "Data/Ortho/HUC_Ortho" ;;

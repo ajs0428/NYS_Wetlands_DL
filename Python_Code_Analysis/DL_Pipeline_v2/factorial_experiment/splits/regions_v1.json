@@ -1,0 +1,34 @@
+{
+  "name": "regions_v1",
+  "description": "HUC prefix -> region for the stratified test draw (prod_split.create_stratified_split). Longest matching prefix wins, so a HUC12 can override its HUC08. A HUC12 that matches no prefix is an error. Edit freely before a draw; each split file snapshots the map it used.",
+  "prefixes": {
+    "0429": "adirondack_north",
+    "0430": "adirondack_north",
+    "04140301": "adirondack_north",
+    "02020001": "adirondack_north",
+
+    "04300101": "eastern_hudson",
+    "02020003": "eastern_hudson",
+    "02020004": "eastern_hudson",
+    "02020006": "eastern_hudson",
+
+    "04140201": "central_finger_lakes",
+    "04140101": "central_finger_lakes",
+    "04140202": "oneida",
+
+    "0413": "western",
+    "0427": "western",
+    "0501": "western",
+    "0412": "western",
+
+    "0204": "catskills_southern_tier",
+    "0205": "catskills_southern_tier",
+    "02020007": "catskills_southern_tier",
+
+    "02020008": "nyc",
+    "02030101": "nyc",
+    "02030102": "nyc",
+    "02030104": "nyc",
+    "020301010405": "nyc"
+  }
+}

@@ -6,22 +6,43 @@ Handles full rasters with sliding window and outputs GeoTIFFs.
 
 Band names are matched by name from rasterio descriptions,
 so prediction rasters can have bands in any order or extra bands.
+
+v4 (2026-12-16): predict_raster/predict_from_source copied from
+NYS_Wetlands_Prod/prod/dl_06_predict.py -- p1p99 stats ("nodata_policy": "mask")
+write nodata wherever an input predictor is missing, plus batched/fp16 inference
+and seed ensembles. The CLI below is the factorial's (explicit --stats).
 """
 
 import json
+import time
 import numpy as np
 import rasterio
 from rasterio.windows import Window
 import torch
 import torch.nn as nn
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 from tqdm import tqdm
 
-from dl_02_dataset import normalize_bands
+from dl_02_dataset import normalize_bands, predictor_invalid_mask
 from dl_03_unet_model import get_device
 from dl_band_utils import validate_prediction_bands, default_stats_path
 from dl_model_utils import assert_mode_matches, load_model
+
+
+TIMING_STAGES = ("read", "normalize", "forward", "accumulate", "finalize", "write")
+
+
+def window_positions(height: int, width: int, patch_size: int, overlap: int):
+    """Top-left (y, x) offsets of the sliding windows, edge windows included."""
+    step = patch_size - overlap
+    y_positions = list(range(0, height - patch_size + 1, step))
+    x_positions = list(range(0, width - patch_size + 1, step))
+    if y_positions[-1] + patch_size < height:
+        y_positions.append(height - patch_size)
+    if x_positions[-1] + patch_size < width:
+        x_positions.append(width - patch_size)
+    return y_positions, x_positions
 
 
 def load_normalization_stats(stats_path: Path) -> dict:
@@ -72,17 +93,41 @@ def predict_raster(
 
 @torch.no_grad()
 def predict_from_source(
-    model: nn.Module,
+    model,
     src,
     output_path: Path,
     stats: dict,
     device: torch.device,
     patch_size: int = 128,
     overlap: int = 64,
-    save_probabilities: bool = False
+    save_probabilities: bool = False,
+    timings: Optional[dict] = None,
+    batch_size: int = 1,
+    precision: str = "fp32",
+    prob_transform: Optional[Callable[[np.ndarray], np.ndarray]] = None,
+    prob_label: Optional[str] = None,
 ):
     """
     Apply model to any opened, dataset-like source using a sliding window.
+
+    model: one nn.Module, or a list of them (a seed ensemble). An ensemble
+    averages the members' softmax probabilities per window, so each window is
+    read and normalized once whatever the number of members.
+
+    batch_size / precision: windows per forward pass, and "fp32" or "fp16"
+    (CUDA autocast; fp32 elsewhere). The defaults (1, fp32) are the original
+    loop. Batching changes no result: each window is blended exactly as before.
+
+    prob_transform: optional function applied to the blended (C, H, W)
+    probabilities before they are written (e.g. temperature calibration). It
+    must keep the argmax: the class map is derived BEFORE it is applied.
+    prob_label: suffix for the probability band descriptions (e.g. "calibrated T=0.398").
+
+    timings: if a dict is passed, it is filled with wall seconds per stage
+    (TIMING_STAGES: window read, normalize, forward = host->device + model +
+    softmax + device->host, accumulate, finalize = blend/argmax, write) plus
+    "windows", "height", "width" and "total". The forward stage ends with a
+    .cpu() copy, which synchronizes the GPU, so its time is real, not queued.
 
     `src` must expose the rasterio-dataset surface this loop relies on:
         .descriptions  .profile  .nodata  .height  .width
@@ -112,9 +157,40 @@ def predict_from_source(
     # Initialize output arrays — always accumulate in probability space
     probabilities = np.zeros((num_classes, height, width), dtype=np.float32)
     counts = np.zeros((height, width), dtype=np.float32)
+    # p1p99 stats ("nodata_policy": "mask"): pixels with any missing predictor
+    # were never trained on, so they are written as nodata, not guessed.
+    mask_nodata = stats.get("nodata_policy") == "mask"
+    input_invalid = np.zeros((height, width), dtype=bool) if mask_nodata else None
 
-    # Calculate step size
-    step = patch_size - overlap
+    t_start = time.perf_counter()
+    tm = dict.fromkeys(TIMING_STAGES, 0.0)
+    models = list(model) if isinstance(model, (list, tuple)) else [model]
+    use_amp = precision == "fp16" and device.type == "cuda"
+    if precision not in ("fp32", "fp16"):
+        raise ValueError(f"precision must be fp32 or fp16, got {precision!r}")
+    batch_size = max(1, int(batch_size))
+    buf_x, buf_pos = [], []
+
+    def flush():
+        """Forward the buffered windows through every member, average, blend."""
+        t2 = time.perf_counter()
+        X = torch.from_numpy(np.stack(buf_x)).to(device)
+        probs = None
+        with torch.autocast("cuda", dtype=torch.float16, enabled=use_amp):
+            for m in models:
+                p = torch.softmax(m(X).float(), dim=1)
+                probs = p if probs is None else probs + p
+        if len(models) > 1:
+            probs = probs / len(models)
+        probs = probs.cpu().numpy()
+        t3 = time.perf_counter()
+        for (yy, xx), pr in zip(buf_pos, probs):
+            probabilities[:, yy:yy+patch_size, xx:xx+patch_size] += pr * weight
+            counts[yy:yy+patch_size, xx:xx+patch_size] += weight
+        tm["forward"] += t3 - t2
+        tm["accumulate"] += time.perf_counter() - t3
+        buf_x.clear()
+        buf_pos.clear()
 
     # Build 2D Hanning blending kernel: smooth taper from 1.0 at center
     # to ~0 at edges, eliminating hard tile boundaries
@@ -123,46 +199,56 @@ def predict_from_source(
     # Clamp minimum so pixels still contribute even at corners
     weight = np.clip(weight, 1e-3, None)
 
-    # Generate window positions
-    y_positions = list(range(0, height - patch_size + 1, step))
-    x_positions = list(range(0, width - patch_size + 1, step))
-
-    # Add final row/column if needed
-    if y_positions[-1] + patch_size < height:
-        y_positions.append(height - patch_size)
-    if x_positions[-1] + patch_size < width:
-        x_positions.append(width - patch_size)
+    # Generate window positions (final row/column added so edges are covered)
+    y_positions, x_positions = window_positions(height, width, patch_size, overlap)
 
     total_patches = len(y_positions) * len(x_positions)
-    print(f"Processing {total_patches} patches...")
+    print(f"Processing {total_patches} patches... ({len(models)} model(s), batch {batch_size}, "
+          f"{'fp16' if use_amp else 'fp32'})")
 
     # Process patches
     for y in tqdm(y_positions, desc="Rows"):
         for x in x_positions:
+            t0 = time.perf_counter()
             # Read this window's predictor bands on demand (in model order)
             patch = src.read(
                 band_indices,
                 window=Window(x, y, patch_size, patch_size),
             ).astype(np.float32)
+            t1 = time.perf_counter()
+
+            if mask_nodata:
+                input_invalid[y:y+patch_size, x:x+patch_size] |= predictor_invalid_mask(patch, nodata)
 
             # Normalize
             normalized = normalize_bands(patch, stats["normalization"], predictor_names, nodata)
+            tm["read"] += t1 - t0
+            tm["normalize"] += time.perf_counter() - t1
 
-            # Convert to tensor and predict
-            tensor = torch.from_numpy(normalized).unsqueeze(0).to(device)
-            output = model(tensor)
-            probs = torch.softmax(output, dim=1).squeeze(0).cpu().numpy()
+            # Predict in batches; accumulation (Hann-weighted blend) happens in flush()
+            buf_x.append(normalized)
+            buf_pos.append((y, x))
+            if len(buf_x) == batch_size:
+                flush()
+    if buf_x:
+        flush()
 
-            # Accumulate weighted probabilities
-            probabilities[:, y:y+patch_size, x:x+patch_size] += probs * weight
-            counts[y:y+patch_size, x:x+patch_size] += weight
-
+    t_fin = time.perf_counter()
     # Normalize accumulated probabilities by total weight
     valid = counts > 0
     probabilities[:, valid] /= counts[valid]
+    if mask_nodata:
+        valid &= ~input_invalid
 
     # Derive class predictions from blended probabilities
     predictions = np.where(valid, probabilities.argmax(axis=0).astype(np.uint8), 255)
+    if prob_transform is not None and save_probabilities:
+        for r in range(0, height, 512):            # row blocks bound the temporary memory
+            blk, v = probabilities[:, r:r+512], valid[r:r+512]
+            blk[:, v] = prob_transform(blk[:, v])
+
+    t_write = time.perf_counter()
+    tm["finalize"] = t_write - t_fin
 
     # Write output
     profile.update(
@@ -196,9 +282,19 @@ def predict_from_source(
         with rasterio.open(prob_path, 'w', **prob_profile) as dst:
             for i in range(num_classes):
                 dst.write(probabilities[i], i + 1)
-                dst.set_band_description(i + 1, f"{class_names[i]} Probability")
+                dst.set_band_description(i + 1, f"{class_names[i]} Probability"
+                                         + (f" ({prob_label})" if prob_label else ""))
 
         print(f"Probability maps saved to {prob_path}")
+
+    tm["write"] = time.perf_counter() - t_write
+    if timings is not None:
+        timings.update({k: round(v, 2) for k, v in tm.items()})
+        timings.update(windows=total_patches, height=height, width=width,
+                       total=round(time.perf_counter() - t_start, 2))
+        tot = max(timings["total"], 1e-9)
+        print("Timing: " + "  ".join(f"{k} {tm[k]:.1f}s ({tm[k] / tot:.0%})" for k in TIMING_STAGES)
+              + f"  | {total_patches} windows, {1000 * tm['forward'] / max(total_patches, 1):.1f} ms forward/window")
 
     # Print class distribution
     unique, counts_arr = np.unique(predictions[predictions != 255], return_counts=True)

@@ -34,7 +34,7 @@ from SHAP (dl_09_shap_factorial.py). gate_summary.json reports raw means for
 provenance; it is not a branch-importance ranking.
 
 Usage (CPU or GPU; needs the patches + the cell's checkpoint):
-    python dl_11_export_gates.py --cell Models/results_arch_fusion_v3/multiclass/\\
+    python dl_11_export_gates.py --cell Models/results_arch_fusion_v4/multiclass/\\
         fld_chmret_leafoff_mbfusion/seed0 --config fld_chmret_leafoff --seed 0
 """
 

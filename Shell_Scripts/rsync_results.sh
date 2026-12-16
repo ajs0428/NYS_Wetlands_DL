@@ -24,7 +24,7 @@ set -euo pipefail
 # Usage:
 #   SERVER="user@cbsugpu09.biohpc.cornell.edu:" \
 #   REMOTE_RESULTS="/workdir/<labid>/nys_wetlands/results" \
-#   LOCAL_DEST="../Models/factorial_results_v3" \
+#   LOCAL_DEST="../Models/factorial_results_v4" \
 #     ./rsync_results.sh [CONFIG ...] [--metrics-only] [-n|--dry-run] [--delete]
 #
 #   - CONFIG ...    : optional config names to limit the sync (default: all).
@@ -36,7 +36,7 @@ set -euo pipefail
 # Example (pull just the small metrics for all configs):
 #   SERVER="ajs544@cbsugpu09.biohpc.cornell.edu:" \
 #   REMOTE_RESULTS="/workdir/ajs544/nys_wetlands/results" \
-#   LOCAL_DEST="/ibstorage/anthony/NYS_Wetlands_DL/Models/factorial_results_v3" \
+#   LOCAL_DEST="/ibstorage/anthony/NYS_Wetlands_DL/Models/factorial_results_v4" \
 #     ./rsync_results.sh --metrics-only
 
 # === CONFIGURATION (override via environment) ===

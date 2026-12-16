@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
-# run_config.sh -- train + evaluate ONE factorial-v3 cell (config x seed x mode).
+# run_config.sh -- train + evaluate ONE factorial-v4 cell (config x seed x mode).
+#
+# v4 (2026-12-16): weighted focal loss (gamma 2), p1p99 stats + "mask" nodata
+# policy (carried by the stats files), spectral-only augmentation, and the frozen
+# test_hucs_v4 split; results go to Models/factorial_results_v4.
 #
 # Phase 2.1. Holds architecture, loss, optimizer, schedule, and weight_power
 # constant across every run; only the active predictor bands, the training label
@@ -8,8 +12,8 @@
 #
 # v2 data flow (differs from v1): data comes from dl_patch_pools.resolve_pools,
 # NOT a single --patches-dir. The trainer takes --config/--mode/--stats-dir/
-# --leakage-guard and ALREADY evaluates on the field test set (test = R_Patches at
-# the seed's held-out footprints, identical across configs), writing test metrics
+# --leakage-guard and ALREADY evaluates on the field test set (test = R_Patches in
+# the frozen test_hucs_v4 HUC12s, identical across configs and seeds), writing test metrics
 # to <cell>/training_log.json -- so there is no separate dl_05 eval step; this
 # script extracts metrics.json + confusion_matrix.csv + manifest.json from it.
 #
@@ -46,7 +50,7 @@ PIPE="$REPO_ROOT/Python_Code_Analysis/DL_Pipeline_v2"
 DATA="$REPO_ROOT/Data/Training_Data"
 DATA_ROOT="${DATA_ROOT:-$DATA}"
 STATS_DIR="${STATS_DIR:-$DATA/stats}"
-RESULTS_DIR="${RESULTS_DIR:-$REPO_ROOT/Models/factorial_results_v3}"
+RESULTS_DIR="${RESULTS_DIR:-$REPO_ROOT/Models/factorial_results_v4}"
 PYTHON="${PYTHON:-python}"
 
 # --- Mode + leakage regime (v2 axes) ---
@@ -55,7 +59,7 @@ LEAKAGE_GUARD="${LEAKAGE_GUARD:-huc12}"
 
 # --- Fixed experiment constants (do NOT vary across the base factorial) ---
 ARCH="${ARCH:-unet}"
-CE_WEIGHT="1.0"; DICE_WEIGHT="0.0"; FOCAL_GAMMA="0"   # plain weighted CE
+CE_WEIGHT="1.0"; DICE_WEIGHT="0.0"; FOCAL_GAMMA="2"   # weighted focal (v4; v3 was gamma 0 = CE)
 BASE_FILTERS="${BASE_FILTERS:-64}"
 DEPTH="${DEPTH:-5}"
 EPOCHS="${EPOCHS:-50}"
@@ -133,7 +137,7 @@ if [[ "${DRY_RUN:-0}" != "1" ]]; then
     CKPT="$(ls -t "$CELL"/best_*.safetensors 2>/dev/null | head -1 || true)"
     [[ -z "$CKPT" ]] && CKPT="$(ls -t "$CELL"/best_*.ckpt 2>/dev/null | head -1 || true)"
     # Commit stamp: prefer an explicit env override, then the .git_commit file
-    # staged by rsync_push_v3.sh (the GPU-node copy has no .git), then git itself.
+    # staged by rsync_push_v4.sh (the GPU-node copy has no .git), then git itself.
     GIT_COMMIT="${GIT_COMMIT:-}"
     if [[ -z "$GIT_COMMIT" && -f "$REPO_ROOT/.git_commit" ]]; then
         GIT_COMMIT="$(<"$REPO_ROOT/.git_commit")"
@@ -243,6 +247,12 @@ manifest = {
     "data_root": os.environ["DATA_ROOT"],
     "git_commit": os.environ["GIT_COMMIT"],
     "degrade": degrade,
+    # v4 provenance (from the trainer's journal): scaling regime, nodata policy,
+    # augmentation, frozen split + hashes of the split and both stats files.
+    **{k: entry.get("config", {}).get(k) for k in (
+        "norm", "nodata_policy", "augment_mode", "split_file", "split_sha256",
+        "train_stats_sha256", "eval_stats_sha256")},
+    "best_epoch": entry.get("best_epoch"),
 }
 (cell / "manifest.json").write_text(json.dumps(manifest, indent=2))
 print(f"wrote {cell/'metrics.json'}, confusion_matrix.csv, manifest.json")

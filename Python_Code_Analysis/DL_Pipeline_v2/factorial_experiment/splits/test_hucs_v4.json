@@ -1,0 +1,143 @@
+{
+  "name": "test_hucs_v4",
+  "created": "2026-11-16T17:25:54",
+  "patch_dir": "R_Patches_Prod",
+  "parent": null,
+  "seed": 20260922,
+  "test_frac": 0.15,
+  "min_region_hucs": 3,
+  "min_patches": 5,
+  "tol": 0.25,
+  "val_by": "patches",
+  "regions_file": "regions_v1.json",
+  "region_prefixes": {
+    "0429": "adirondack_north",
+    "0430": "adirondack_north",
+    "04140301": "adirondack_north",
+    "02020001": "adirondack_north",
+    "04300101": "eastern_hudson",
+    "02020003": "eastern_hudson",
+    "02020004": "eastern_hudson",
+    "02020006": "eastern_hudson",
+    "04140201": "central_finger_lakes",
+    "04140101": "central_finger_lakes",
+    "04140202": "oneida",
+    "0413": "western",
+    "0427": "western",
+    "0501": "western",
+    "0412": "western",
+    "0204": "catskills_southern_tier",
+    "0205": "catskills_southern_tier",
+    "02020007": "catskills_southern_tier",
+    "02020008": "nyc",
+    "02030101": "nyc",
+    "02030102": "nyc",
+    "02030104": "nyc",
+    "020301010405": "nyc"
+  },
+  "n_hucs_total": 118,
+  "n_patches_total": 2035,
+  "n_test_patches": 267,
+  "regions": {
+    "adirondack_north": {
+      "n_hucs": 41,
+      "n_patches": 410,
+      "target_patches": 62,
+      "from_parent": [],
+      "added": [
+        "042900030501",
+        "042900050404",
+        "043001060104",
+        "043002010201"
+      ],
+      "n_test_patches": 51,
+      "skipped": false
+    },
+    "catskills_southern_tier": {
+      "n_hucs": 14,
+      "n_patches": 248,
+      "target_patches": 37,
+      "from_parent": [],
+      "added": [
+        "020401040203"
+      ],
+      "n_test_patches": 30,
+      "skipped": false
+    },
+    "central_finger_lakes": {
+      "n_hucs": 17,
+      "n_patches": 358,
+      "target_patches": 54,
+      "from_parent": [],
+      "added": [
+        "041402011010",
+        "041402011103"
+      ],
+      "n_test_patches": 44,
+      "skipped": false
+    },
+    "eastern_hudson": {
+      "n_hucs": 14,
+      "n_patches": 350,
+      "target_patches": 52,
+      "from_parent": [],
+      "added": [
+        "043001010105"
+      ],
+      "n_test_patches": 40,
+      "skipped": false
+    },
+    "nyc": {
+      "n_hucs": 11,
+      "n_patches": 185,
+      "target_patches": 28,
+      "from_parent": [],
+      "added": [
+        "020301010405",
+        "020301040501"
+      ],
+      "n_test_patches": 27,
+      "skipped": false
+    },
+    "oneida": {
+      "n_hucs": 5,
+      "n_patches": 122,
+      "target_patches": 18,
+      "from_parent": [],
+      "added": [
+        "041402020304",
+        "041402020902"
+      ],
+      "n_test_patches": 22,
+      "skipped": false
+    },
+    "western": {
+      "n_hucs": 16,
+      "n_patches": 362,
+      "target_patches": 54,
+      "from_parent": [],
+      "added": [
+        "041300020910",
+        "050100020406"
+      ],
+      "n_test_patches": 53,
+      "skipped": false
+    }
+  },
+  "test_hucs": [
+    "020301010405",
+    "020301040501",
+    "020401040203",
+    "041300020910",
+    "041402011010",
+    "041402011103",
+    "041402020304",
+    "041402020902",
+    "042900030501",
+    "042900050404",
+    "043001010105",
+    "043001060104",
+    "043002010201",
+    "050100020406"
+  ]
+}

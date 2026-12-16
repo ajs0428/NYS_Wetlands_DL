@@ -413,6 +413,25 @@ class WetlandSegmentationModule(L.LightningModule):
 
 # ── Training entry point ────────────────────────────────────────────
 
+def _v4_provenance(dm) -> dict:
+    """Scaling, nodata, augmentation and split provenance for the journal (v4)."""
+    import hashlib
+    import dl_experiment_config as X
+    tr = dm.train_dataloader().dataset
+    te = dm.test_dataloader().dataset
+    split = Path(X.SPLIT_FILE)
+    return {
+        "norm": tr.stats.get("norm"),
+        "nodata_policy": tr.nodata_policy,
+        "mask_bands": tr.stats.get("mask_bands"),
+        "augment_mode": tr.augment_mode,
+        "split_file": split.name,
+        "split_sha256": hashlib.sha256(split.read_bytes()).hexdigest() if split.exists() else None,
+        "train_stats_sha256": tr.stats_sha256,
+        "eval_stats_sha256": te.stats_sha256,
+    }
+
+
 def train(
     patches_dir: Path,
     stats_path: Path,
@@ -631,6 +650,15 @@ def train(
         "train_iou": [], "val_iou": [],
     }
 
+    # Best epoch, read from the CSV log (v4 fix, ported from NYS_Wetlands_Prod
+    # 2026-11-04). v1-v3 journals recorded module.current_epoch here, which is
+    # the LAST epoch run (== best + patience + 1), not the selected checkpoint.
+    best_epoch = None
+    if metrics_file.exists():
+        per_epoch = pd.read_csv(metrics_file).groupby("epoch").first()
+        if "val/loss" in per_epoch.columns and per_epoch["val/loss"].notna().any():
+            best_epoch = int(per_epoch["val/loss"].idxmin())
+
     if metrics_file.exists():
         df = pd.read_csv(metrics_file)
         col_map = {
@@ -706,7 +734,7 @@ def train(
         "timestamp": datetime.now().isoformat(timespec="seconds"),
         "checkpoint": Path(best_path).name if best_path else None,
         "kfold": False,
-        "best_epoch": module.current_epoch,
+        "best_epoch": best_epoch,
         "cost": {
             "params": n_params,
             "trainable_params": n_trainable,
@@ -749,6 +777,8 @@ def train(
             "factorial_config": config,
             "classification_mode": mode,
             "leakage_guard": (leakage_guard or "huc12") if config is not None else None,
+            # v4 provenance: scaling regime, nodata policy, augmentation, frozen split
+            **(_v4_provenance(dm) if config is not None else {}),
         },
         "data_split": data_split,
         "test_metrics": {

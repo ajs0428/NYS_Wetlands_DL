@@ -16,7 +16,7 @@
 #   bash Shell_Scripts/run_export_gates.sh
 #
 # Knobs: MODES="multiclass binary"  SEEDS="0 1 2 3 4"  CONFIG=fld_chmret_leafoff
-#        N_PATCHES=8  RESULTS_DIR=Models/results_arch_fusion_v3  DRY_RUN=1
+#        N_PATCHES=8  RESULTS_DIR=Models/results_arch_fusion_v4  DRY_RUN=1
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -27,7 +27,7 @@ MODES="${MODES:-multiclass binary}"
 SEEDS="${SEEDS:-0 1 2 3 4}"
 CONFIG="${CONFIG:-fld_chmret_leafoff}"
 N_PATCHES="${N_PATCHES:-8}"
-RESULTS_DIR="${RESULTS_DIR:-$REPO_ROOT/Models/results_arch_fusion_v3}"
+RESULTS_DIR="${RESULTS_DIR:-$REPO_ROOT/Models/results_arch_fusion_v4}"
 CELL_NAME="${CELL_NAME:-${CONFIG}_mbfusion}"
 
 echo "=== export gates | config=$CONFIG modes=[$MODES] seeds=[$SEEDS] n_patches=$N_PATCHES"

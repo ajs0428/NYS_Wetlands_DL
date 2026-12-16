@@ -20,16 +20,16 @@
 # otherwise picks the seed with the highest macro_f1 from metrics.json (reads
 # both the v2 nested test_metrics schema and the flat v1 one).
 #
-# v3: cells live under Models/factorial_results_v3/<MODE>/<config>/seed<k> and
-# predictions land in Data/HUC_DL_Predictions_v3 as DLpred_<mode>_cluster_..._huc_....tif
+# v3: cells live under Models/factorial_results_v4/<MODE>/<config>/seed<k> and
+# predictions land in Data/HUC_DL_Predictions_v4 as DLpred_<mode>_cluster_..._huc_....tif
 # (dl_06b names by the stats' classification_mode and asserts it matches the model).
 #
 # Architecture arms: <config> always names the FACTORIAL config (it is the
 # predictor/stats contract). The arch arms live in their own results roots under
 # a suffixed CELL dir, so point the script at them with CELL_NAME + RESULTS_DIR:
-#   unet       (default)  Models/factorial_results_v3/<mode>/<config>/
-#   unet3plus  CELL_NAME=<config>_unet3plus RESULTS_DIR=Models/results_arch_v3/<mode>
-#   mbfusion   CELL_NAME=<config>_mbfusion  RESULTS_DIR=Models/results_arch_fusion_v3/<mode>
+#   unet       (default)  Models/factorial_results_v4/<mode>/<config>/
+#   unet3plus  CELL_NAME=<config>_unet3plus RESULTS_DIR=Models/results_arch_v4/<mode>
+#   mbfusion   CELL_NAME=<config>_mbfusion  RESULTS_DIR=Models/results_arch_fusion_v4/<mode>
 # The network itself is auto-detected from the checkpoint's .meta.json sidecar
 # (arch + mbfusion branch map), so no --arch flag is ever passed.
 #
@@ -40,7 +40,7 @@
 # Knobs (env): MODE(multiclass|binary)
 #              CELL_NAME (default <config>; the cell DIRECTORY name -- set this
 #                for the arch arms, whose dirs carry an _unet3plus/_mbfusion suffix)
-#              RESULTS_DIR (default Models/factorial_results_v3/<MODE>, falling
+#              RESULTS_DIR (default Models/factorial_results_v4/<MODE>, falling
 #                back to the v1 Models/factorial_results, then results/)
 #              DATA_ROOT / NYS_WETLANDS_DATA_ROOT  OUT_DIR  PATCH_SIZE  OVERLAP
 #              PYTHON  DRY_RUN
@@ -72,18 +72,12 @@ PATCH_SIZE="${PATCH_SIZE:-128}"
 OVERLAP="${OVERLAP:-64}"
 MASK="${MASK:-1}"
 
-# Where the trained cells live: newest mode-tokened tree first, then older
-# fallbacks. v3 before v2 so a fresh grid is picked up without an env override.
+# Where the trained cells live: the v4 tree (older v1-v3 cells are retired and
+# their checkpoints read a different band set, so there is no fallback to them).
 if [[ -n "${RESULTS_DIR:-}" ]]; then
     : # honor explicit override (point it at the tree holding <config>/seed<k>)
-elif [[ -d "$REPO_ROOT/Models/factorial_results_v3/$MODE/$CELL_NAME" ]]; then
-    RESULTS_DIR="$REPO_ROOT/Models/factorial_results_v3/$MODE"
-elif [[ -d "$REPO_ROOT/Models/factorial_results_v2/$MODE/$CELL_NAME" ]]; then
-    RESULTS_DIR="$REPO_ROOT/Models/factorial_results_v2/$MODE"
-elif [[ -d "$REPO_ROOT/Models/factorial_results/$CELL_NAME" ]]; then
-    RESULTS_DIR="$REPO_ROOT/Models/factorial_results"
 else
-    RESULTS_DIR="$REPO_ROOT/results"
+    RESULTS_DIR="$REPO_ROOT/Models/factorial_results_v4/$MODE"
 fi
 
 DATA_ROOT="${DATA_ROOT:-${NYS_WETLANDS_DATA_ROOT:-}}"
@@ -139,9 +133,9 @@ PY
 # into one dir silently overwrite each other. Give each non-unet arm its own
 # root by default; an explicit OUT_DIR always wins.
 if [[ "$MARCH" == "unet" ]]; then
-    OUT_DIR="${OUT_DIR:-$REPO_ROOT/Data/HUC_DL_Predictions_v3}"
+    OUT_DIR="${OUT_DIR:-$REPO_ROOT/Data/HUC_DL_Predictions_v4}"
 else
-    OUT_DIR="${OUT_DIR:-$REPO_ROOT/Data/HUC_DL_Predictions_v3_$MARCH}"
+    OUT_DIR="${OUT_DIR:-$REPO_ROOT/Data/HUC_DL_Predictions_v4_$MARCH}"
 fi
 
 echo "=============================================================="

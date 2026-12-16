@@ -1,5 +1,5 @@
 ---
-title: "Factorial Experiment Visualization (v3)"
+title: "Factorial Experiment Visualization (v4)"
 author: "Anthony Stewart"
 date: today
 format:
@@ -14,20 +14,20 @@ execute:
   message: false
 ---
 
-Walkthrough of the v3 factorial experiment results (8 configs x 5 seeds x
-{multiclass, binary}, 29-channel full feature set) plus the three-arm
+Walkthrough of the v4 factorial experiment results (10 configs x 5 seeds x
+{multiclass, binary}, 33-channel full feature set) plus the three-arm
 architecture comparison (U-Net / UNet3+ / mbfusion) and the fusion gate exports.
 Inputs are the small CSV/JSON aggregation outputs, plus the float16 gate rasters
 for the last section:
 
-- `dl_08_aggregate_factorial.py` -> `Models/factorial_results_v3/<mode>/analysis/`
-- `dl_09_shap_factorial.py` -> `Models/factorial_results_v3/<mode>/<config>/seed<k>/shap/*_shap_importance.json`
-- `dl_09b_shap_geomorph_export.py` -> `Models/factorial_results_v3/<mode>/analysis/shap_geomorph_channels.csv`
-- `dl_08b_aggregate_patchcurve.py --arch-compare` -> `Models/results_arch_fusion_v3/<mode>/analysis/`
+- `dl_08_aggregate_factorial.py` -> `Models/factorial_results_v4/<mode>/analysis/`
+- `dl_09_shap_factorial.py` -> `Models/factorial_results_v4/<mode>/<config>/seed<k>/shap/*_shap_importance.json`
+- `dl_09b_shap_geomorph_export.py` -> `Models/factorial_results_v4/<mode>/analysis/shap_geomorph_channels.csv`
+- `dl_08b_aggregate_patchcurve.py --arch-compare` -> `Models/results_arch_fusion_v4/<mode>/analysis/`
   (it writes into the LAST `--arch-dir`, which is the fusion root)
-- `dl_11_export_gates.py` -> `Models/results_arch_fusion_v3/<mode>/*_mbfusion/seed<k>/gates/`
+- `dl_11_export_gates.py` -> `Models/results_arch_fusion_v4/<mode>/*_mbfusion/seed<k>/gates/`
 
-The patch-count learning curve was dropped from v3 (the 100-500 range is under one
+The patch-count learning curve was dropped from v3/v4 (the 100-500 range is under one
 order of magnitude and will not support a scaling claim), so there is no Q6 curve
 here; the v2 curve reproduces from the frozen `results_patchcurve_v2` tree.
 
@@ -46,8 +46,8 @@ library(terra)     # only for the fusion gate maps: reads MOD_CLASS off the patc
 ```{r}
 #| label: factorial-data
 
-multi_dir  <- "../Models/factorial_results_v3/multiclass"
-binary_dir <- "../Models/factorial_results_v3/binary"
+multi_dir  <- "../Models/factorial_results_v4/multiclass"
+binary_dir <- "../Models/factorial_results_v4/binary"
 
 multi_fact_data <- read.csv(file.path(multi_dir, "analysis/factorial_long.csv"))
 glimpse(multi_fact_data)
@@ -61,9 +61,9 @@ glimpse(binary_fact_data)
 
 # Root holding the architecture-comparison analysis/ dirs -- i.e. the LAST
 # --arch-dir passed to dl_08b_aggregate_patchcurve.py, which is where it writes.
-# For v3 that is the fusion root, which also holds the gate exports (the .npz +
+# For v4 that is the fusion root, which also holds the gate exports (the .npz +
 # gate_summary.json under <cell>/seed<k>/gates/) read by the final section.
-arch_dir_base <- "../Models/results_arch_fusion_v3"
+arch_dir_base <- "../Models/results_arch_fusion_v4"
 
 # Field patches, for pairing gate rasters back to their MOD_CLASS labels.
 patch_dir <- "../Data/Training_Data/R_Patches"
@@ -558,7 +558,7 @@ Two references are worth reading, so `HEAT_REF` switches between them:
 did lidar and leaf-off buy", but the four NWI rows below it change labels *and*
 features at once, so those are a compound difference. `fld_chmret_leafoff` (the
 "Full Model") isolates the **label gradient**, since every config it is compared
-against there shares the identical 29-channel input set.
+against there shares the identical 33-channel input set.
 
 ```{r}
 #| label: q3-metric-heatmap-delta
@@ -682,22 +682,25 @@ confusion_plot(binary_dir, "Binary", text_size = 5.5)
 ```{r}
 #| label: q5-shap-load
 
-# The v3 predictor set: 20 bands -> 29 channels. TPI_local / meanc_local /
-# dmv_local are v3 additions (v2 had 17 bands), so this list is longer than the
-# v2 notebook's. Order = terrain, geomorphon, lidar structure, leaf-on, leaf-off.
-band_order <- c("DEM", "slope_local", "TPI_local", "meanc_local", "dmv_local",
-                "Geomorph_local", "flowacc", "twi",
+# The v4 predictor set: 24 bands -> 33 channels (Prod's prod21 + the LiDAR
+# return fractions). v4 drops DEM and adds hand, ndvi/ndwi and ndvi_lo/ndwi_lo.
+# Order = terrain, geomorphon, hydrology, lidar structure, leaf-on, leaf-off.
+band_order <- c("slope_local", "TPI_local", "meanc_local", "dmv_local",
+                "Geomorph_local", "flowacc", "twi", "hand",
                 "CHM", "pct_below_1m", "pct_1m_to_5m", "pct_above_5m",
-                "r", "g", "b", "nir", "r_lo", "g_lo", "b_lo", "nir_lo")
+                "r", "g", "b", "nir", "ndvi", "ndwi",
+                "r_lo", "g_lo", "b_lo", "nir_lo", "ndvi_lo", "ndwi_lo")
 
-band_label <- c("DEM" = "DEM", "slope_local" = "Slope", "TPI_local" = "TPI",
+band_label <- c("slope_local" = "Slope", "TPI_local" = "TPI",
                 "meanc_local" = "Mean curvature", "dmv_local" = "Deviation from\nmean elevation",
                 "Geomorph_local" = "Geomorphons",
-                "flowacc" = "Flow accum.", "twi" = "TWI",
+                "flowacc" = "Flow accum.", "twi" = "TWI", "hand" = "HAND",
                 "CHM" = "CHM", "pct_below_1m" = "% returns < 1 m",
                 "pct_1m_to_5m" = "% returns 1-5 m", "pct_above_5m" = "% returns > 5 m",
                 "r" = "Red (leaf-on)", "g" = "Green (leaf-on)", "b" = "Blue (leaf-on)", "nir" = "NIR (leaf-on)",
-                "r_lo" = "Red (leaf-off)", "g_lo" = "Green (leaf-off)", "b_lo" = "Blue (leaf-off)", "nir_lo" = "NIR (leaf-off)")
+                "ndvi" = "NDVI (leaf-on)", "ndwi" = "NDWI (leaf-on)",
+                "r_lo" = "Red (leaf-off)", "g_lo" = "Green (leaf-off)", "b_lo" = "Blue (leaf-off)", "nir_lo" = "NIR (leaf-off)",
+                "ndvi_lo" = "NDVI (leaf-off)", "ndwi_lo" = "NDWI (leaf-off)")
 
 read_shap_mode <- function(mode_dir) {
   files <- Sys.glob(file.path(mode_dir, "*", "seed*", "shap", "*_shap_importance.json"))
@@ -758,14 +761,14 @@ geomorph_forms <- c("flat", "peak", "ridge", "shoulder", "spur",
                     "slope", "hollow", "footslope", "valley", "pit")
 
 # dl_09b_shap_geomorph_export.py has to be re-run per results root; skip the
-# panel rather than fail the render if v3's CSVs are not there yet.
+# panel rather than fail the render if v4's CSVs are not there yet.
 geomorph_csv <- file.path(c(multi_dir, binary_dir), "analysis/shap_geomorph_channels.csv")
 have_geomorph <- all(file.exists(geomorph_csv))
 if (!have_geomorph) {
   cat("shap_geomorph_channels.csv not found under\n  ",
       paste(geomorph_csv, collapse = "\n   "),
       "\nRun: python Python_Code_Analysis/DL_Pipeline_v2/dl_09b_shap_geomorph_export.py",
-      "--results-dir Models/factorial_results_v3/<mode>\n")
+      "--results-dir Models/factorial_results_v4/<mode>\n")
 }
 
 geomorph_shap <- if (!have_geomorph) NULL else bind_rows(
@@ -797,16 +800,17 @@ if (have_geomorph) geomorph_shap |>
 
 ### Does model architecture matter?
 
-Three arms, all on `fld_chmret_leafoff` (the 29-channel full feature set), both
+Three arms, all on `fld_chmret_leafoff` (the 33-channel full feature set), both
 modes, the same 5 seeds, and bf64/d5/50-epochs held constant -- so the only thing
 that varies is the network. No arm is pre-trained: the v2 arms were 26-channel
-runs on the old pool and are not comparable, so all three were retrained for v3.
+runs on the old pool and are not comparable, so all three were retrained for v3, and again for v4
+(33 channels, Prod patches, p1p99 scaling).
 
 | Arm | What it changes | Results root |
 |---|---|---|
-| **U-Net** | the reference: residual blocks + SE attention | `Models/factorial_results_v3/<mode>/fld_chmret_leafoff/` |
-| **UNet3+** | full-scale skips: every decoder node sees every encoder scale | `Models/results_arch_v3/<mode>/<config>_unet3plus/` |
-| **mbfusion** | one encoder per input modality, fused by a per-pixel softmax gate at all 6 scales, into a decoder bit-identical to the U-Net's | `Models/results_arch_fusion_v3/<mode>/<config>_mbfusion/` |
+| **U-Net** | the reference: residual blocks + SE attention | `Models/factorial_results_v4/<mode>/fld_chmret_leafoff/` |
+| **UNet3+** | full-scale skips: every decoder node sees every encoder scale | `Models/results_arch_v4/<mode>/<config>_unet3plus/` |
+| **mbfusion** | one encoder per input modality, fused by a per-pixel softmax gate at all 6 scales, into a decoder bit-identical to the U-Net's | `Models/results_arch_fusion_v4/<mode>/<config>_mbfusion/` |
 
 Figure layout, per mode: model-level Macro F1 and Mean IoU on top; per-class F1
 coloured by class in the middle; the FSW/UPL confusion rates the fusion encoder
@@ -1082,9 +1086,9 @@ if (!have_gates) {
   # Branch order is the checkpoint's own gate-channel order, taken from the JSON.
   branch_levels <- gate_cells$branches[[1]]
   branch_label  <- c(terrain = "Terrain", lidar = "Lidar",
-                     leafon  = "NAIP leaf-on", leafoff = "NAIP leaf-off")
+                     leafon  = "NAIP leaf-on", leafoff = "Ortho leaf-off")
   branch_color  <- c(Terrain = "#6a4836", Lidar = "#81b14f",
-                     `NAIP leaf-on` = "#388C73", `NAIP leaf-off` = "#B07AA1")
+                     `NAIP leaf-on` = "#388C73", `Ortho leaf-off` = "#B07AA1")
   BRANCHES  <- unname(branch_label[branch_levels])
   n_branch  <- length(branch_levels)
   # MOD_CLASS integer codes -> names, per dl_band_config.json

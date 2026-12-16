@@ -46,14 +46,18 @@ import rasterio
 def measure_wetland_fraction(
     patch_dir: Path, label_band: str = "MOD_CLASS",
     wetland_ids: Sequence[int] = (0, 1, 2), patch_size: int = 256,
+    exclude_hucs: frozenset = frozenset(),
 ) -> Tuple[float, int, int, int]:
     """Aggregate wetland pixel fraction over a directory's modal-size patches.
 
     Off-size patches are skipped to match the training dataset's modal-size filter,
-    so the measured prevalence reflects what actually trains. Returns
+    so the measured prevalence reflects what actually trains. Patches in
+    `exclude_hucs` (v4: the frozen test HUC12s) are skipped, so no test label
+    shapes the flip probability -- v3 measured over whole directories. Returns
     (wetland_fraction, wetland_px, labeled_px, n_patches_used).
     """
-    files = sorted(Path(patch_dir).glob("*.tif"))
+    from dl_experiment_config import huc12_of
+    files = [f for f in sorted(Path(patch_dir).glob("*.tif")) if huc12_of(f) not in exclude_hucs]
     wet = lab = used = 0
     for f in files:
         with rasterio.open(f) as s:
@@ -139,6 +143,23 @@ def ids_for_mode(mode: str) -> Tuple[Tuple[int, ...], int]:
     raise ValueError(f"unknown mode {mode!r}")
 
 
+def measure_flip_prob(root: Path, field_dir: str = "R_Patches", nwi_dir: str = "R_Patches_NWI",
+                      patch_size: int = 256) -> Tuple[float, float, float, int, int]:
+    """(flip_prob, field_wet, nwi_wet, n_field, n_nwi) over the NON-TEST patches.
+
+    The single measurement shared by the trainer (make_degrader) and the stats
+    builder (dl_make_config_stats), so flddeg's class weights and its actual
+    degrade use the same p. v3 computed them two slightly different ways.
+    """
+    from dl_patch_pools import load_test_hucs
+    test = frozenset(load_test_hucs())
+    fw, _, _, nf = measure_wetland_fraction(Path(root) / field_dir, patch_size=patch_size,
+                                            exclude_hucs=test)
+    nw, _, _, nn = measure_wetland_fraction(Path(root) / nwi_dir, patch_size=patch_size,
+                                            exclude_hucs=test)
+    return flip_prob(fw, nw), fw, nw, nf, nn
+
+
 def make_degrader(
     mode: str, seed: int, data_root=None,
     field_dir: str = "R_Patches", nwi_dir: str = "R_Patches_NWI",
@@ -154,9 +175,7 @@ def make_degrader(
     root = Path(data_root or P.DEFAULT_DATA_ROOT)
     wet_ids, upl = ids_for_mode(mode)
 
-    field_wet, _, _, nf = measure_wetland_fraction(root / field_dir, patch_size=patch_size)
-    nwi_wet, _, _, nn = measure_wetland_fraction(root / nwi_dir, patch_size=patch_size)
-    p = flip_prob(field_wet, nwi_wet)
+    p, field_wet, nwi_wet, nf, nn = measure_flip_prob(root, field_dir, nwi_dir, patch_size)
     if verbose:
         print(f"[degrade] mode={mode} seed={seed} | field_wet={field_wet:.4f} "
               f"({nf} patches) nwi_wet={nwi_wet:.4f} ({nn}) -> flip_prob={p:.4f} "

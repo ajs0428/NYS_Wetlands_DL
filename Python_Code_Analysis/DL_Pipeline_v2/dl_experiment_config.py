@@ -31,34 +31,44 @@ from dl_band_utils import (
 # --- Band matrix --------------------------------------------------------------
 
 # Constant base present in EVERY config. Geomorph_local one-hot expands 1 -> 10,
-# so these 12 names resolve to 21 input channels (11 single + 10 one-hot).
+# so these 14 names resolve to 23 input channels (13 single + 10 one-hot).
 #
-# v3 (2026-08-17) added TPI_local, meanc_local, dmv_local -- three terrain metrics
-# produced upstream in NYS_Wetlands_Data (step_terrain.sh /
-# terrain_metrics_filter_singleVect_CMD.R). This is what moved every config up by
-# 3 channels (v2: 18/22/26 -> v3: 21/25/29) and what makes the arch_fusion
-# terrain branch 17 channels wide. The terrain block is listed in raster band
-# order; note config_bands() as a whole is NOT raster order (CHM sorts after
-# r,g,b,nir here but before them in the raster) -- see branch_indices_from_predictors.
+# v4 (2026-12-16) rebases the factorial on NYS_Wetlands_Prod's `prod21` band set
+# (plus the LiDAR return fractions, which prod21 lacks): DEM is dropped (as in
+# Prod), `hand` (Height Above Nearest Drainage; log1p_min_max) joins the
+# hydrology block, and the leaf-on NAIP indices ndvi/ndwi are kept (shift_scale
+# from [-1, 1]). History: v2 18/22/26 -> v3 21/25/29 (+TPI/meanc/dmv) ->
+# v4 23/29/27/33. config_bands() is NOT raster band order (CHM sorts after the
+# NAIP block here) -- the dataset reads bands by name, see
+# branch_indices_from_predictors.
 BASE_BANDS: List[str] = [
-    "DEM", "slope_local", "TPI_local", "Geomorph_local", "meanc_local", "dmv_local",
-    "flowacc", "twi",
-    "r", "g", "b", "nir",
+    "slope_local", "TPI_local", "Geomorph_local", "meanc_local", "dmv_local",
+    "flowacc", "twi", "hand",
+    "r", "g", "b", "nir", "ndvi", "ndwi",
 ]
 
-# LiDAR structure tier (below-canopy axis). v2 contrasts no-structure vs. full
-# structure only; the v1 CHM-only tier was dropped (CHM is grouped with the
-# return fractions -- see plan §2).
+# LiDAR structure tier (below-canopy axis). Contrasts no-structure vs. full
+# structure; CHM is grouped with the return fractions, so `nolidar` drops all four
+# (v2/v3 definition kept in v4).
 LIDAR_TIERS: Dict[str, List[str]] = {
     "nolidar": [],
     "chmret":  ["CHM", "pct_below_1m", "pct_1m_to_5m", "pct_above_5m"],
 }
 
-# Seasonal-spectral tier (below-canopy axis). leafoff = leaf-off NAIP RGB+NIR.
+# Seasonal-spectral tier (below-canopy axis). leafoff = leaf-off ortho RGB+NIR
+# plus the derived ndvi_lo/ndwi_lo (computed upstream in huc_stack.R, never on
+# disk as a source band) -- the same six bands as Prod's prod21.
 SPECTRAL_TIERS: Dict[str, List[str]] = {
     "leafon":  [],
-    "leafoff": ["r_lo", "g_lo", "b_lo", "nir_lo"],
+    "leafoff": ["r_lo", "g_lo", "b_lo", "nir_lo", "ndvi_lo", "ndwi_lo"],
 }
+
+# Every predictor any config can use, in config_bands() order of the full set.
+# The dataset builds its "predictor missing -> ignore_index" mask from THIS list
+# in every config (not from the config's own bands), so all configs score the
+# same labeled test pixels: LiDAR-fraction NaNs (open water, no returns) would
+# otherwise drop pixels from the chmret configs only.
+ALL_BANDS: List[str] = BASE_BANDS + LIDAR_TIERS["chmret"] + SPECTRAL_TIERS["leafoff"]
 
 # --- Label band names ---------------------------------------------------------
 # In v2 each label source lives in its OWN patch directory (see LABEL_SOURCES
@@ -133,6 +143,26 @@ FIELD_TEST_DIR: str = "R_Patches"
 # run). dl_patch_pools.py honors this default; a --leakage-guard CLI overrides.
 LEAKAGE_GUARD: str = "huc12"
 
+# --- Frozen test split (v4) ---------------------------------------------------
+# v4 uses NYS_Wetlands_Prod's frozen, region-stratified test HUC12s
+# (test_hucs_v4: 14 HUC12s / 267 field patches), copied verbatim into
+# factorial_experiment/splits/ so factorial and production test scores are
+# measured on the same watersheds. TEST is the same for every config, mode and
+# seed; seeds vary only train/val (whole HUC12s, val sized by patches -- the
+# rule prod_split.resolve_split applies to this file) and the initialization.
+# SPLIT_SHA256 pins the copy; the preflight refuses a file that differs.
+SPLITS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                          "factorial_experiment", "splits")
+SPLIT_NAME: str = "test_hucs_v4"
+SPLIT_FILE: str = os.path.join(SPLITS_DIR, f"{SPLIT_NAME}.json")
+SPLIT_SHA256: str = "b48ce38255b0931c5dbea3743a3a0cdd43b238a8d90d8d3c0566c8fe2b5d2b10"
+
+# Normalization regime (v4): min_max bands scaled by the 1st/99th percentiles of
+# the FIELD non-test patches (clipped to [0, 1]); identical for every config so a
+# contrast never mixes scalings. Replaces v3's global raster min/max, which
+# squeezed TPI/meanc/dmv into ~0.001 of [0, 1] (Prod CURRENT_RESULTS §2).
+NORM: str = "p1p99"
+
 LABEL_SOURCES: Dict[str, dict] = {
     "fld":      {"patch_dirs": ["R_Patches"],                        "pool_rule": "anchored"},
     "nwi":      {"patch_dirs": ["R_Patches_NWI"],                    "pool_rule": "paired"},
@@ -162,23 +192,23 @@ _NWIEXTRA_PREFIX_RE = re.compile(r"^NWIextra\d*_")
 
 CONFIGS: Dict[str, dict] = {
     # Field-verified feature factorial (2 LiDAR x 2 spectral)
-    "fld_nolidar_leafon":     {"lidar": "nolidar", "spectral": "leafon",  "label": "fld",      "channels": 21},
-    "fld_nolidar_leafoff":    {"lidar": "nolidar", "spectral": "leafoff", "label": "fld",      "channels": 25},
-    "fld_chmret_leafon":      {"lidar": "chmret",  "spectral": "leafon",  "label": "fld",      "channels": 25},
-    "fld_chmret_leafoff":     {"lidar": "chmret",  "spectral": "leafoff", "label": "fld",      "channels": 29},  # full feature set / channel anchor
+    "fld_nolidar_leafon":     {"lidar": "nolidar", "spectral": "leafon",  "label": "fld",      "channels": 23},
+    "fld_nolidar_leafoff":    {"lidar": "nolidar", "spectral": "leafoff", "label": "fld",      "channels": 29},
+    "fld_chmret_leafon":      {"lidar": "chmret",  "spectral": "leafon",  "label": "fld",      "channels": 27},
+    "fld_chmret_leafoff":     {"lidar": "chmret",  "spectral": "leafoff", "label": "fld",      "channels": 33},  # full feature set / channel anchor
     # Label block (full feature set only -- scope control)
-    "nwi_chmret_leafoff":     {"lidar": "chmret",  "spectral": "leafoff", "label": "nwi",      "channels": 29},
-    "nwiextra_chmret_leafoff":{"lidar": "chmret",  "spectral": "leafoff", "label": "nwiextra", "channels": 29},
-    "nwifield_chmret_leafoff":{"lidar": "chmret",  "spectral": "leafoff", "label": "nwifield", "channels": 29},
-    "flddeg_chmret_leafoff":  {"lidar": "chmret",  "spectral": "leafoff", "label": "flddeg",   "channels": 29},
+    "nwi_chmret_leafoff":     {"lidar": "chmret",  "spectral": "leafoff", "label": "nwi",      "channels": 33},
+    "nwiextra_chmret_leafoff":{"lidar": "chmret",  "spectral": "leafoff", "label": "nwiextra", "channels": 33},
+    "nwifield_chmret_leafoff":{"lidar": "chmret",  "spectral": "leafoff", "label": "nwifield", "channels": 33},
+    "flddeg_chmret_leafoff":  {"lidar": "chmret",  "spectral": "leafoff", "label": "flddeg",   "channels": 33},
     # Post-freeze follow-on (2026-10-15, tag factorial-v3.1): the ~10x NWI quantity
     # arm. Appended LAST so --list order, and with it every v3 cell's run order,
     # is unchanged; existing configs' pools are bit-identical (verified).
-    "nwiextra10_chmret_leafoff":{"lidar": "chmret", "spectral": "leafoff", "label": "nwiextra10", "channels": 29},
+    "nwiextra10_chmret_leafoff":{"lidar": "chmret", "spectral": "leafoff", "label": "nwiextra10", "channels": 33},
     # Post-freeze follow-on (2026-10-17): the ~10x counterpart of nwifield (field
     # labels + the ~10x NWI extras, R_Patches_NWI excluded). Appended LAST for the
     # same reason as nwiextra10; existing configs' pools are bit-identical (verified).
-    "nwifield10_chmret_leafoff":{"lidar": "chmret", "spectral": "leafoff", "label": "nwifield10", "channels": 29},
+    "nwifield10_chmret_leafoff":{"lidar": "chmret", "spectral": "leafoff", "label": "nwifield10", "channels": 33},
 }
 
 
@@ -192,11 +222,13 @@ CONFIGS: Dict[str, dict] = {
 # factorial without assigning it to a branch fails loudly here rather than
 # silently dropping it from the fusion model's input.
 BRANCH_BANDS: Dict[str, List[str]] = {
-    "terrain":  ["DEM", "slope_local", "TPI_local", "Geomorph_local",
-                 "meanc_local", "dmv_local", "flowacc", "twi"],   # 17 ch (Geomorph 1->10)
+    # v4: DEM out, hand in -> terrain stays 17 ch; ndvi/ndwi join leafon and
+    # ndvi_lo/ndwi_lo join leafoff (6 ch each). Total 17 + 4 + 6 + 6 = 33.
+    "terrain":  ["slope_local", "TPI_local", "Geomorph_local",
+                 "meanc_local", "dmv_local", "flowacc", "twi", "hand"],   # 17 ch (Geomorph 1->10)
     "lidar":    ["CHM", "pct_below_1m", "pct_1m_to_5m", "pct_above_5m"],  # 4 ch
-    "leafon":   ["r", "g", "b", "nir"],                                   # 4 ch
-    "leafoff":  ["r_lo", "g_lo", "b_lo", "nir_lo"],                       # 4 ch
+    "leafon":   ["r", "g", "b", "nir", "ndvi", "ndwi"],                   # 6 ch
+    "leafoff":  ["r_lo", "g_lo", "b_lo", "nir_lo", "ndvi_lo", "ndwi_lo"], # 6 ch
 }
 
 # Encoder width per branch at level 0; level L is width * 2**L. Deliberately NOT

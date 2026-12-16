@@ -4,7 +4,7 @@ dl_huc_stack.py
 Python port of R_Code_Analysis/huc_stack.R -- the single in-memory recipe for
 assembling the per-HUC predictor stack. This is the INFERENCE-side twin of what
 Raster_ChipsPatches_DL.R does for training chips: it reads the canonical source
-rasters (DEM, terrain, hydro, CHM, NAIP, leaf-off ortho, lidar) directly from
+rasters (DEM, terrain, hydro, HAND, CHM, NAIP, leaf-off ortho, lidar) directly from
 their locations and presents them as a single aligned, multi-band stack WITHOUT
 ever writing a *_stack.tif to disk.
 
@@ -14,15 +14,38 @@ Python equivalent of terra::resample(r, ref)); and pixels are only ever read
 window-by-window by the caller (dl_06b_predict_huc.py). Memory stays bounded by
 one tile, and coarse layers are never inflated onto disk.
 
-The band recipe (which layers, what transforms, what names) mirrors huc_stack.R
-exactly, so the bands this produces match the training chips the model saw:
-    DEM, terrain (all bands), hydro (log flowacc), CHM,
-    NAIP (ndvi/ndwi dropped), ortho (_lo suffix), lidar
+The band recipe (which layers, what transforms, what names) mirrors huc_stack.R,
+so the bands this produces match the training chips the model saw:
+    DEM, terrain (all bands), hydro (log flowacc), hand, CHM,
+    NAIP (r g b nir ndvi ndwi),
+    ortho (r_lo g_lo b_lo nir_lo + derived ndvi_lo ndwi_lo), lidar
+which for a HUC with every source is the factorial-v4 patch band order
+(huc_stack.R `factorial` profile, minus MOD_CLASS):
+    DEM slope_local TPI_local Geomorph_local meanc_local dmv_local flowacc twi
+    hand CHM r g b nir ndvi ndwi r_lo g_lo b_lo nir_lo ndvi_lo ndwi_lo
+    pct_below_1m pct_1m_to_5m pct_above_5m
+
+v4 (2026-12-16): copied from NYS_Wetlands_Prod/prod/dl_huc_stack.py (HAND
+source, ortho-derived ndvi_lo/ndwi_lo, NAIP ndvi/ndwi kept). Factorial change:
+the lidar return fractions count as a source a band set can require
+(optional_sources_for), since every chmret config reads them.
+
+ndvi_lo / ndwi_lo are NOT on disk. Like huc_stack.R's ortho_lo_indices() they
+are derived on read from the leaf-off ortho, on its NATIVE pixels before any
+resample:  ndvi_lo = (nir_lo - r_lo) / (nir_lo + r_lo)
+           ndwi_lo = (g_lo - nir_lo) / (g_lo + nir_lo)
+in [-1, 1], NaN where the denominator is 0.
+
+Change vs factorial-v3: NAIP's ndvi/ndwi are KEPT (v3 dropped them, mirroring
+huc_stack.R's old subset(..., negate=TRUE)). They are
+precomputed upstream in HUC_NAIP_Processed as (nir-r)/(nir+r) and (g-nir)/(g+nir)
+on float32, in [-1, 1] -- the training chips must carry the same two bands from
+the same rasters, or training and inference see different inputs.
 
 Band SELECTION is by name downstream (validate_prediction_bands), so this module
 does not hardcode which source carries `twi` or `Geomorph_local`; it carries every
 source band through under its native description and lets the predictor-name
-contract pick the 20 it needs.
+contract pick the ones the checkpoint's stats file names.
 
 Usage (inspect the contract before predicting -- no model needed):
     python dl_huc_stack.py --huc 041402011002 --cluster 208 \
@@ -53,6 +76,7 @@ SOURCE_SUBDIRS: Dict[str, str] = {
     "dem":   "Data/TerrainProcessed/HUC_DEMs",
     "terr":  "Data/TerrainProcessed/HUC_TerrainMetrics",
     "hydro": "Data/TerrainProcessed/HUC_Hydro",
+    "hand":  "Data/TerrainProcessed/HUC_HAND",
     "chm":   "Data/CHMs/HUC_CHMs",
     "naip":  "Data/NAIP/HUC_NAIP_Processed",
     "ortho": "Data/Ortho/HUC_Ortho",
@@ -60,8 +84,41 @@ SOURCE_SUBDIRS: Dict[str, str] = {
 }
 
 # Stack order = band order (DEM first -> it is the reference grid). Matches the
-# `list(dem=, terr=, hydro=, chm=, naip=, ortho=, lidar=)` order in huc_layers().
-SOURCE_ORDER: List[str] = ["dem", "terr", "hydro", "chm", "naip", "ortho", "lidar"]
+# `list(dem=, terr=, hydro=, hand=, chm=, naip=, ortho=, lidar=)` order in
+# huc_layers().
+SOURCE_ORDER: List[str] = ["dem", "terr", "hydro", "hand", "chm", "naip", "ortho", "lidar"]
+
+# HAND, the leaf-off ortho and the lidar return fractions are OPTIONAL at stack
+# time -- stacked when present, skipped when absent -- so a config that does not
+# read them (e.g. fld_nolidar_leafon) can still map a HUC lacking them.
+# validate_prediction_bands raises downstream if a checkpoint's predictors need a
+# band that did not resolve, and optional_sources_for() says which optional
+# sources a band set reads.
+OPTIONAL_SOURCES = ("hand", "ortho", "lidar")
+
+# Leaf-off indices derived from the ortho on read: name -> (a, b) native ortho
+# band names, value = (a - b) / (a + b). Appended after nir_lo, in this order.
+ORTHO_DERIVED: Dict[str, tuple] = {
+    "ndvi_lo": ("nir", "r"),
+    "ndwi_lo": ("g", "nir"),
+}
+
+
+def optional_sources_for(bands: Sequence[str]) -> List[str]:
+    """Which OPTIONAL_SOURCES a band set actually reads (in SOURCE_ORDER).
+
+    `hand` comes from the HAND raster; every `_lo` band from the leaf-off
+    ortho; the `pct_*` return fractions from the lidar metrics (factorial
+    chmret configs).
+    """
+    need = set()
+    if "hand" in bands:
+        need.add("hand")
+    if any(b.endswith("_lo") for b in bands):
+        need.add("ortho")
+    if any(b.startswith("pct_") for b in bands):
+        need.add("lidar")
+    return [k for k in SOURCE_ORDER if k in need]
 
 
 def resolve_data_root(data_root: Optional[Path] = None) -> Path:
@@ -105,6 +162,7 @@ def huc_source_paths(huc: str, cluster: str, dirs: Dict[str, Path]) -> Dict[str,
                             lambda f: ("slp" in f and "local" in f
                                        and not re.search(r"10m|1000m", f))),
         "hydro": _match_one(dirs["hydro"], huc, cluster),
+        "hand":  _match_one(dirs["hand"],  huc, cluster),
         "chm":   _match_one(dirs["chm"],   huc, cluster),
         "naip":  _match_one(dirs["naip"],  huc, cluster),
         "ortho": _match_one(dirs["ortho"], huc, cluster),
@@ -112,12 +170,24 @@ def huc_source_paths(huc: str, cluster: str, dirs: Dict[str, Path]) -> Dict[str,
     }
 
 
+def missing_sources(paths: Dict[str, List[Path]],
+                    bands: Optional[Sequence[str]] = None) -> List[str]:
+    """Sources with no file for this HUC that are required: the always-required
+    ones, plus the optional ones `bands` (a recipe's band set) reads."""
+    needed_opt = optional_sources_for(bands) if bands is not None else []
+    return [name for name, files in paths.items()
+            if not files and (name not in OPTIONAL_SOURCES or name in needed_opt)]
+
+
 def huc_sources_ready(paths: Dict[str, List[Path]], huc: str) -> bool:
-    """TRUE only if every dataset has at least one file for this HUC."""
-    missing = [name for name, files in paths.items() if not files]
+    """TRUE only if every REQUIRED dataset has at least one file for this HUC."""
+    missing = missing_sources(paths)
     if missing:
         print(f"HUC {huc} missing source(s): {', '.join(missing)}")
         return False
+    absent_opt = [name for name in OPTIONAL_SOURCES if not paths.get(name)]
+    if absent_opt:
+        print(f"HUC {huc}: optional source(s) absent, not stacked: {', '.join(absent_opt)}")
     return True
 
 
@@ -159,14 +229,42 @@ def _log(a: np.ndarray) -> np.ndarray:
 
 
 class _SourceBand:
-    """One emitted band: where to read it from and how to transform it."""
+    """One emitted band: where to read it from and how to transform it.
 
-    def __init__(self, out_name: str, dataset, src_index: int,
-                 transform: Callable[[np.ndarray], np.ndarray]):
+    A DERIVED band (ndvi_lo / ndwi_lo) has no source index: `derive` holds the
+    two 1-based source band indices (a, b) of (a - b) / (a + b), and `native`
+    the un-warped source dataset the index is computed on.
+    """
+
+    def __init__(self, out_name: str, dataset, src_index: Optional[int],
+                 transform: Callable[[np.ndarray], np.ndarray],
+                 derive: Optional[tuple] = None, native=None):
         self.out_name = out_name
         self.dataset = dataset          # open rasterio dataset OR WarpedVRT
         self.src_index = src_index      # 1-based band index within `dataset`
         self.transform = transform
+        self.derive = derive            # (a_index, b_index) or None
+        self.native = native            # source dataset on its own grid
+
+
+def _nan_nodata(arr: np.ndarray, nd) -> np.ndarray:
+    """float32 copy of `arr` with the dataset's nodata value -> NaN."""
+    arr = arr.astype(np.float32)
+    if nd is not None and not (isinstance(nd, float) and np.isnan(nd)):
+        arr = np.where(arr == nd, np.nan, arr)
+    return arr
+
+
+def _norm_diff(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """(a - b) / (a + b) in float64 -> float32; NaN where a + b == 0 or either
+    input is NaN. Mirrors terra's double arithmetic written to a FLT4S patch."""
+    a = a.astype(np.float64)
+    b = b.astype(np.float64)
+    den = a + b
+    with np.errstate(divide="ignore", invalid="ignore"):
+        out = (a - b) / den
+    out[den == 0] = np.nan
+    return out.astype(np.float32)
 
 
 class VirtualHucStack:
@@ -204,6 +302,8 @@ class VirtualHucStack:
 
         # --- the other sources, in stack order -----------------------------
         for key in SOURCE_ORDER[1:]:
+            if key in OPTIONAL_SOURCES and not paths.get(key):
+                continue
             src = rasterio.open(_pick1(paths[key], key))
             self._open.append(src)
 
@@ -217,6 +317,18 @@ class VirtualHucStack:
                 # If we wrapped in a VRT, band order is preserved, so the local
                 # index into the reader equals the source index.
                 self._bands.append(_SourceBand(name, reader, idx, tfm.get(name, _identity)))
+
+            if key == "ortho":
+                # ndvi_lo / ndwi_lo, appended after the ortho's own bands. Only
+                # when the ortho names the bands they need (by description).
+                native = {d: i + 1 for i, d in enumerate(src.descriptions) if d}
+                for name, (a, b) in ORTHO_DERIVED.items():
+                    if a in native and b in native:
+                        self._bands.append(_SourceBand(
+                            name, reader, None, _identity,
+                            derive=(native[a], native[b]), native=src))
+                    else:
+                        print(f"ortho has no '{a}'/'{b}' band; {name} not derived")
 
         # --- assembled metadata --------------------------------------------
         self._descriptions = [b.out_name for b in self._bands]
@@ -237,13 +349,9 @@ class VirtualHucStack:
         # TPI_local to a predictor (with meanc_local / dmv_local), so dropping it
         # here left the stack one band short of the 20-name contract and
         # validate_prediction_bands raised on it.
-        if key == "naip":
-            # drop ndvi/ndwi (subset(c("ndvi","ndwi"), negate=TRUE))
-            keep = [(n, i) for n, i in zip(names, keep_idx)
-                    if n not in ("ndvi", "ndwi")]
-            out_names = [n for n, _ in keep]
-            keep_idx = [i for _, i in keep]
-        elif key == "ortho":
+        # naip passes through unfiltered: v4 uses ndvi/ndwi (factorial-v3
+        # dropped them here). Unused bands cost nothing -- selection is by name.
+        if key == "ortho":
             # suffix _lo on every band (names(ortho) <- paste0(names, "_lo"))
             out_names = [f"{n}_lo" for n in names]
 
@@ -295,15 +403,65 @@ class VirtualHucStack:
         """
         if np.isscalar(indexes):
             indexes = [int(indexes)]
+        cache: Dict[tuple, np.ndarray] = {}     # raw reads shared within this call
+
+        def raw(dataset, src_index):
+            key = (id(dataset), src_index)
+            if key not in cache:
+                cache[key] = _nan_nodata(dataset.read(src_index, window=window),
+                                         dataset.nodata)
+            return cache[key]
+
         out = []
         for idx in indexes:
             band = self._bands[idx - 1]
-            arr = band.dataset.read(band.src_index, window=window).astype(np.float32)
-            nd = band.dataset.nodata
-            if nd is not None and not (isinstance(nd, float) and np.isnan(nd)):
-                arr = np.where(arr == nd, np.nan, arr)
+            if band.derive is None:
+                arr = raw(band.dataset, band.src_index)
+            elif band.dataset is band.native:
+                # source already on the DEM grid: derive straight from the window
+                arr = _norm_diff(raw(band.native, band.derive[0]),
+                                 raw(band.native, band.derive[1]))
+            else:
+                arr = self._derive_warped(band, window)
             out.append(band.transform(arr))
         return np.stack(out, axis=0)
+
+    def _derive_warped(self, band: _SourceBand, window: Optional[Window]) -> np.ndarray:
+        """Derived index for a source that is NOT on the DEM grid: compute it on
+        the source's native pixels over the window's footprint (+ a margin for
+        the bilinear kernel), then resample that to the DEM window -- the order
+        huc_stack.R uses (derive on the native crop, then resample)."""
+        from rasterio.warp import reproject, transform_bounds
+        from rasterio.windows import bounds as window_bounds, from_bounds
+        from rasterio.windows import transform as window_transform
+
+        if window is None:
+            window = Window(0, 0, self.width, self.height)
+        h, w = int(window.height), int(window.width)
+        dst = np.full((h, w), np.nan, dtype=np.float32)
+        src = band.native
+        left, bottom, right, top = transform_bounds(
+            self.ref.crs, src.crs, *window_bounds(window, self.ref.transform))
+        sw = from_bounds(left, bottom, right, top, src.transform)
+        pad = 3
+        c0 = max(0, int(np.floor(sw.col_off)) - pad)
+        r0 = max(0, int(np.floor(sw.row_off)) - pad)
+        c1 = min(src.width, int(np.ceil(sw.col_off + sw.width)) + pad)
+        r1 = min(src.height, int(np.ceil(sw.row_off + sw.height)) + pad)
+        if c1 <= c0 or r1 <= r0:
+            return dst                              # window lies outside the source
+        swin = Window(c0, r0, c1 - c0, r1 - r0)
+        a = _nan_nodata(src.read(band.derive[0], window=swin), src.nodata)
+        b = _nan_nodata(src.read(band.derive[1], window=swin), src.nodata)
+        reproject(
+            source=_norm_diff(a, b), destination=dst,
+            src_transform=window_transform(swin, src.transform), src_crs=src.crs,
+            src_nodata=np.nan,
+            dst_transform=window_transform(window, self.ref.transform),
+            dst_crs=self.ref.crs, dst_nodata=np.nan,
+            resampling=Resampling.bilinear,
+        )
+        return dst
 
     # -- lifecycle ----------------------------------------------------------
     def close(self):

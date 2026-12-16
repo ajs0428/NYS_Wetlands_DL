@@ -1,5 +1,5 @@
 """
-dl_preflight_check.py  (factorial v3, plan Phase 0)
+dl_preflight_check.py  (factorial v4, plan Phase 0)
 
 Hard gate run on the CPU node BEFORE any GPU time: fails if the patch set is
 not wired the way the experiment needs. Each label source lives in its OWN
@@ -12,11 +12,12 @@ checks are built around directory-aware keys and the field-anchored pools:
       skips them (modal-size filter), so they should be known, not surprising.
   [2] Predictor parity: every predictor + MOD_CLASS present & identically named
       in every patch of every dir (authoritative set = stats predictor_names).
-      This is also the cross-directory band-set guard: v3 added three terrain
-      metrics (21-band patches), and a dir left at the old schema would other-
+      This is also the cross-directory band-set guard: a dir left at an old
+      schema (e.g. v3's 21-band patches, no hand/indices) would other-
       wise be dropped SILENTLY by the dataset's band-count filter rather than
       raising -- see dl_02_dataset.py's "Skipping ...: N bands" path.
-  [3] Field<->NWI pairing (every field patch twinned; reverse orphans WARN only)
+  [3] Field<->NWI pairing (WARN in v4: Prod field patches whose vector file
+      has no PatchGroup get no twin; reverse orphans WARN too)
       + NWIextra HUC12s subset field.
   [4] Footprint identity per paired twin: field & NWI share CRS/transform/H/W/
       nodata (pixel-aligned) -- the paired nwi-vs-fld contrast depends on it.
@@ -24,13 +25,29 @@ checks are built around directory-aware keys and the field-anchored pools:
   [6] NWI 255-mask == field 255-mask per twin (Decision 4.2 alignment).
   [7] Field-anchored split + leakage gate: for each seed, resolve_pools succeeds
       (it self-asserts no test footprint reaches train/val) and the test set is
-      identical across all 8 configs and drawn only from field.
+      identical across all configs and drawn only from field (the frozen
+      test_hucs_v4 HUC12s).
   [8] Per-config channel counts + per-config/per-mode stats files present.
   [9] Fusion branch partition (--arch mbfusion): branch slices are disjoint,
       cover every channel exactly once, and keep the Geomorph one-hot block
       contiguous inside the terrain branch. Derived from the STATS file's
       predictor_names (what the dataset indexes by), so it also catches drift
       between the stats files and the config registry.
+  [10] v4 data + split: the split file matches the pinned sha256
+      (dl_experiment_config.SPLIT_SHA256); the field patch set is exactly
+      NYS_Wetlands_Prod's R_Patches_Prod basenames (same patches as production);
+      every test HUC12 holds field patches; hand >= 0; ndvi/ndwi/ndvi_lo/ndwi_lo
+      within [-1, 1]; per-band nodata share in the field dir (report).
+  [11] v4 stats: every file is norm=p1p99 with the "mask" nodata policy,
+      mask_bands == the full v4 band set, percentiles from the field non-test
+      patches of test_hucs_v4, and identical normalization for every shared band
+      across all configs and modes (a contrast never mixes scalings).
+  [12] Normalization signal (the v3 bug this rerun fixes): on field train
+      patches, normalized TPI_local / meanc_local / dmv_local must have
+      SD >= 0.01 (v3's global min/max squeezed them into ~0.001 of [0, 1]).
+  [13] Test-pixel parity: the labeled test-pixel count (after the nodata mask)
+      is identical under every eval-stats file, so all configs score the same
+      pixels.
 
 Pixel-level checks ([4]-[6]) accept --sample N to bound I/O on slow storage
 (default: all). Exit 0 = all required checks green; 1 = a required check failed.
@@ -52,8 +69,8 @@ from tqdm import tqdm
 from dl_band_utils import load_band_config, discover_bands_from_raster, compute_in_channels
 from dl_experiment_config import (
     CONFIGS, config_bands, config_patch_dirs, config_pool_rule,
-    FIELD_TEST_DIR, LEAKAGE_GUARD,
-    field_key, nwi_field_twin, huc12_of, stats_basename,
+    FIELD_TEST_DIR, LEAKAGE_GUARD, ALL_BANDS, NORM, SPLIT_FILE, SPLIT_NAME, SPLIT_SHA256,
+    field_key, nwi_field_twin, huc12_of, stats_basename, eval_config_name,
     verify_branch_partition,
 )
 import dl_patch_pools as P
@@ -147,19 +164,21 @@ def _sampled(files, sample):
 def run_preflight(data_root: Path, stats_dir: Path, norm_master: Path,
                   seeds=(0, 1, 2, 3, 4), leakage_guard=None,
                   modes=("multiclass", "binary"),
-                  sample=None) -> int:
+                  sample=None, prod_patches: Path = None) -> int:
     rep = Report()
     guard = leakage_guard or LEAKAGE_GUARD
     band_config = load_band_config()
-    print(f"\n=== Factorial v3 preflight ===")
+    print(f"\n=== Factorial v4 preflight ===")
     print(f"data_root={data_root}  stats_dir={stats_dir}  leakage_guard={guard}  "
           f"modes={list(modes)}  sample={sample or 'all'}\n")
 
     # Authoritative predictor set from the normalization master.
     with open(norm_master) as f:
         master = __import__("json").load(f)
-    expected_predictors = master.get("predictor_names", [])
-    expected_channels = master.get("in_channels")
+    # v4: the authoritative set is the registry's full band set (the master also
+    # lists DEM, which is on the patches but in no config).
+    expected_predictors = list(ALL_BANDS)
+    master_predictors = master.get("predictor_names", [])
 
     needed_dirs = sorted({FIELD_TEST_DIR} | {d for c in CONFIGS for d in config_patch_dirs(c)})
 
@@ -216,10 +235,15 @@ def run_preflight(data_root: Path, stats_dir: Path, norm_master: Path,
         # rule maps field train/val basenames -> NWI, so a field patch without a
         # twin silently shrinks the nwi arm's pool relative to fld and confounds
         # the label contrast with training quantity.
-        rep.check(fld_keys <= twin_keys, "field<->NWI pairing (every field patch twinned)",
+        # v4: a WARN, not a FAIL. The Prod vectors include one file without a
+        # PatchGroup column, which nwi_in_patch_extract.sh cannot twin; the count
+        # is reported so the nwi arm's slightly smaller pool is on record.
+        untwinned = sorted(fld_keys - twin_keys)
+        rep.check(not untwinned, "field<->NWI pairing (every field patch twinned)",
                   detail_ok=f"{len(fld_keys)} field footprints all have NWI twins",
-                  detail_fail=f"{len(fld_keys - twin_keys)} field patch(es) lack a twin, "
-                              f"e.g. {sorted(fld_keys - twin_keys)[:3]}")
+                  detail_fail=f"{len(untwinned)}/{len(fld_keys)} field patch(es) lack a twin "
+                              f"(nwi pool is that much smaller than fld), e.g. {untwinned[:3]}",
+                  required=False)
         # NOT required in reverse: NWI patches with no field twin are never
         # selected by `paired` (the map runs field->NWI), so they are inert.
         # Surfaced as a WARN so the dir-count difference is explained, not mysterious.
@@ -366,13 +390,10 @@ def run_preflight(data_root: Path, stats_dir: Path, norm_master: Path,
         rep.check(n == cfg["channels"], f"channels '{name}'",
                   detail_ok=f"{n} (label={cfg['label']})",
                   detail_fail=f"got {n}, expected {cfg['channels']}")
-    if expected_channels is not None:
-        # Anchored on the registry, not a literal: v3's full set is 29 (v2 was 26).
-        full_set = CONFIGS["fld_chmret_leafoff"]["channels"]
-        rep.check(expected_channels == full_set, "norm-master in_channels",
-                  detail_ok=f"{full_set} (full feature set)",
-                  detail_fail=f"{expected_channels} in {norm_master.name}, "
-                              f"expected {full_set}")
+    lacking = [b for b in ALL_BANDS if b not in master_predictors]
+    rep.check(not lacking, "norm-master covers the v4 band set",
+              detail_ok=f"all {len(ALL_BANDS)} v4 bands in {norm_master.name}",
+              detail_fail=f"{norm_master.name} lacks {lacking} (rerun dl_01 on R_Patches)")
     missing_stats = []
     for name in CONFIGS:
         for mode in modes:
@@ -419,6 +440,8 @@ def run_preflight(data_root: Path, stats_dir: Path, norm_master: Path,
                               "(re-run dl_make_config_stats.py if unintended)",
                   required=False)
 
+    _v4_checks(rep, data_root, stats_dir, files_by_dir, modes, sample, prod_patches, band_config)
+
     # --- Summary ---
     print("\n=== Summary ===")
     print(f"  failures (required): {rep.failures}")
@@ -429,6 +452,139 @@ def run_preflight(data_root: Path, stats_dir: Path, norm_master: Path,
     print("\nPREFLIGHT GREEN -- all required checks pass"
           + (" (see WARNs above)." if rep.warnings else "."))
     return 0
+
+
+def _v4_checks(rep, data_root, stats_dir, files_by_dir, modes, sample, prod_patches, band_config):
+    """[10]-[13]: the v4 data, split, stats and normalization gates."""
+    import hashlib
+    import json as _json
+    from dl_02_dataset import WetlandPatchDataset, normalize_bands
+
+    field = files_by_dir[FIELD_TEST_DIR]
+    test_hucs = P.load_test_hucs()
+
+    # ---[10] split pin + Prod patch identity + value ranges ---
+    print(f"\n[10] v4 split + data (split={SPLIT_NAME})")
+    sha = hashlib.sha256(Path(SPLIT_FILE).read_bytes()).hexdigest()
+    rep.check(sha == SPLIT_SHA256, "split file sha256",
+              detail_ok=f"{Path(SPLIT_FILE).name} matches the pinned copy of Prod's",
+              detail_fail=f"{sha[:12]} != pinned {SPLIT_SHA256[:12]} -- the split file changed")
+    names = {f.name for f in field}
+    if prod_patches is not None and Path(prod_patches).is_dir():
+        prod_names = {f.name for f in Path(prod_patches).glob("*.tif")}
+        rep.check(names == prod_names, "field patches == R_Patches_Prod",
+                  detail_ok=f"identical set of {len(names)} basenames",
+                  detail_fail=f"{len(names - prod_names)} extra, {len(prod_names - names)} missing "
+                              f"vs {prod_patches} (e.g. missing {sorted(prod_names - names)[:3]})")
+    else:
+        rep.warn("field patches == R_Patches_Prod", f"not checked: {prod_patches} not found")
+    fld_hucs = {huc12_of(f) for f in field}
+    rep.check(test_hucs <= fld_hucs, "every test HUC12 holds field patches",
+              detail_ok=f"{len(test_hucs)} test HUC12s, "
+                        f"{sum(huc12_of(f) in test_hucs for f in field)} test patches",
+              detail_fail=f"test HUC12s with no field patch: {sorted(test_hucs - fld_hucs)}")
+
+    idx_bands = ["ndvi", "ndwi", "ndvi_lo", "ndwi_lo"]
+    samp = _sampled(field, sample)
+    bad_hand, bad_idx = [], []
+    nan_px = {b: 0 for b in ALL_BANDS}
+    tot_px = 0
+    for f in tqdm(samp, desc="    ranges", leave=False, disable=not _SHOW_BARS):
+        with rasterio.open(f) as s:
+            desc = list(s.descriptions)
+            nd = s.nodata
+            data = s.read([desc.index(b) + 1 for b in ALL_BANDS]).astype(np.float32)
+        miss = np.isnan(data)
+        if nd is not None and not np.isnan(nd):
+            miss |= data == nd
+        tot_px += data[0].size
+        for i, b in enumerate(ALL_BANDS):
+            nan_px[b] += int(miss[i].sum())
+            v = data[i][~miss[i]]
+            if not v.size:
+                continue
+            if b == "hand" and v.min() < 0:
+                bad_hand.append(f.name)
+            if b in idx_bands and (v.min() < -1 - 1e-6 or v.max() > 1 + 1e-6):
+                bad_idx.append((f.name, b))
+    rep.check(not bad_hand, "hand >= 0", detail_ok=f"{len(samp)} field patches",
+              detail_fail=f"{len(bad_hand)} patch(es) with negative hand, e.g. {bad_hand[:3]}")
+    rep.check(not bad_idx, "indices in [-1, 1]", detail_ok=", ".join(idx_bands),
+              detail_fail=f"{len(bad_idx)} out of range, e.g. {bad_idx[:3]}")
+    shares = {b: nan_px[b] / tot_px for b in ALL_BANDS if tot_px}
+    high = {b: round(v, 4) for b, v in shares.items() if v > 0.02}
+    print("      nodata share per band (field): " +
+          ", ".join(f"{b}={v:.4f}" for b, v in shares.items() if v > 0))
+    rep.check(not high, "per-band nodata share <= 2%",
+              detail_ok="all bands", required=False,
+              detail_fail=f"{high} -- these pixels become ignore_index in EVERY config")
+
+    # ---[11] stats regime + cross-config normalization identity ---
+    print("\n[11] v4 stats (p1p99, mask policy, shared normalization)")
+    ref, problems = {}, []
+    for name in CONFIGS:
+        for mode in modes:
+            sp = stats_dir / stats_basename(name, mode=mode)
+            if not sp.exists():
+                continue  # reported by [8]
+            st = _json.loads(sp.read_text())
+            if st.get("norm") != NORM or st.get("nodata_policy") != "mask":
+                problems.append(f"{sp.name}: norm={st.get('norm')} nodata={st.get('nodata_policy')}")
+            if st.get("mask_bands") != list(ALL_BANDS):
+                problems.append(f"{sp.name}: mask_bands != ALL_BANDS")
+            if (st.get("percentiles") or {}).get("split") != SPLIT_NAME:
+                problems.append(f"{sp.name}: percentiles not from {SPLIT_NAME}")
+            for b, e in st["normalization"].items():
+                if b in ref and ref[b] != e:
+                    problems.append(f"{sp.name}: normalization of {b} differs from other configs")
+                ref.setdefault(b, e)
+    rep.check(not problems, "stats regime + shared normalization",
+              detail_ok=f"{NORM} + mask in every file; {len(ref)} bands scaled identically",
+              detail_fail=f"{len(problems)} problem(s), e.g. {problems[:3]}")
+
+    # ---[12] normalized terrain signal ---
+    print("\n[12] Normalized terrain signal (TPI/meanc/dmv SD on field train patches)")
+    full = stats_dir / stats_basename("fld_chmret_leafoff", mode=modes[0])
+    if full.exists():
+        st = _json.loads(full.read_text())
+        train_files = [f for f in field if huc12_of(f) not in test_hucs]
+        chk = ["TPI_local", "meanc_local", "dmv_local"]
+        vals = {b: [] for b in chk}
+        for f in _sampled(train_files, min(sample or 200, 200)):
+            with rasterio.open(f) as s:
+                desc = list(s.descriptions)
+                data = s.read([desc.index(b) + 1 for b in chk]).astype(np.float32)
+                nd = s.nodata
+            norm = normalize_bands(data, st["normalization"], chk, nd)
+            for i, b in enumerate(chk):
+                vals[b].append(norm[i].ravel()[::16])
+        sds = {b: float(np.std(np.concatenate(v))) for b, v in vals.items()}
+        rep.check(all(v >= 0.01 for v in sds.values()), "terrain bands carry signal",
+                  detail_ok=", ".join(f"{b} SD={v:.3f}" for b, v in sds.items()),
+                  detail_fail=", ".join(f"{b} SD={v:.4f}" for b, v in sds.items()) +
+                              " -- below 0.01: scaling still squeezes them")
+    else:
+        rep.fail("terrain bands carry signal", f"{full.name} absent")
+
+    # ---[13] test-pixel parity across eval stats ---
+    print("\n[13] Test-pixel parity across eval-stats files")
+    test_files = [f for f in field if huc12_of(f) in test_hucs]
+    test_files = _sampled(test_files, sample)
+    counts = {}
+    for ev in sorted({eval_config_name(c) for c in CONFIGS}):
+        sp = stats_dir / stats_basename(ev, mode=modes[0])
+        if not sp.exists():
+            continue
+        ds = WetlandPatchDataset(test_files, sp, augment=False, validate_bands=False)
+        n = 0
+        for i in range(len(ds)):
+            _, y = ds[i]
+            n += int((y != ds.ignore_index).sum())
+        counts[ev] = n
+    rep.check(len(set(counts.values())) <= 1 and counts, "labeled test pixels identical",
+              detail_ok=f"{next(iter(counts.values())) if counts else 0} px under "
+                        f"{len(counts)} eval-stats files ({len(test_files)} test patches)",
+              detail_fail=f"counts differ: {counts}")
 
 
 def main():
@@ -444,18 +600,22 @@ def main():
                     default=data_default / "multiclass_normalization_stats_wp0.5.json",
                     help="Normalization master (authoritative predictor_names / in_channels)")
     ap.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2, 3, 4],
-                    help="Replicate seeds to check splits for (v3 default: R=5)")
+                    help="Replicate seeds to check splits for (default: R=5)")
     ap.add_argument("--leakage-guard", choices=["huc12", "coord"], default=None,
                     help="Split regime to validate (default: dl_experiment_config.LEAKAGE_GUARD)")
     ap.add_argument("--modes", nargs="+", default=["multiclass", "binary"],
                     choices=["multiclass", "binary"])
+    ap.add_argument("--prod-patches", type=Path,
+                    default=project_root.parent / "NYS_Wetlands_Prod/Data/Training_Data/R_Patches_Prod",
+                    help="Prod's patch dir; [10] requires the field basenames to match it")
     ap.add_argument("--sample", type=int, default=None,
                     help="Subsample N patches per dir for the pixel checks [4-6] (default: all)")
     args = ap.parse_args()
 
     rc = run_preflight(args.data_root, args.stats_dir, args.norm_master,
                        seeds=tuple(args.seeds), leakage_guard=args.leakage_guard,
-                       modes=tuple(args.modes), sample=args.sample)
+                       modes=tuple(args.modes), sample=args.sample,
+                       prod_patches=args.prod_patches)
     sys.exit(rc)
 
 

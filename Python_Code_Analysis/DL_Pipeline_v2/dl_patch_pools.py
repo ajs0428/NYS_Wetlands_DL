@@ -1,8 +1,16 @@
 """
 dl_patch_pools.py
 
-Factorial v2 split/data resolver -- the single place the field-anchored split and
-the directory-aware leakage guards live (plan Decisions 4.5-4.6). Given a config
+Factorial split/data resolver -- the single place the field-anchored split and
+the directory-aware leakage guards live (plan Decisions 4.5-4.6).
+
+v4 (2026-12-16): TEST is no longer drawn per seed. It is the frozen,
+region-stratified HUC12 set `test_hucs_v4` copied from NYS_Wetlands_Prod
+(dl_experiment_config.SPLIT_FILE), identical for every config, mode and seed.
+Seeds shuffle the remaining field HUC12s and send whole HUC12s to val until val
+holds ~15/85 of the train/val patches -- the same rule as
+NYS_Wetlands_Prod/prod/prod_split.resolve_split, so on identical patches the
+field train/val lists match Prod's for the same seed. Given a config
 name and a seed it returns concrete (train, val, test) file lists; the preflight
 imports the same function so preflight and training agree by construction.
 
@@ -15,16 +23,16 @@ Two hard rules the whole experiment rests on:
      surfaces as an error, never as a silently inflated score.
 
 Leakage regimes (LEAKAGE_GUARD in dl_experiment_config.py; --leakage-guard here):
-  * "huc12" (DEFAULT / headline) -- the field split is by HUC12: whole watersheds
-    are held out for test, and NO config trains in a test HUC12. Under this regime
+  * "huc12" (DEFAULT / headline) -- whole watersheds are held out for test, and
+    NO config trains in a test HUC12. Under this regime
     `nwiextra`'s pool is a clean SUPERSET of `nwi`'s, so the 1x-vs-2x quantity
     contrast isolates data volume alone. Guards soft spatial autocorrelation.
-  * "coord" (sensitivity run) -- the field split is by patch (v1 style): only the
-    exact test footprints are held out. Field<->NWI share a footprint via the
-    filename twin (nwi_field_twin), so a NWI twin of a test patch is excluded;
-    `NWIextra` is geographically disjoint from field (a design invariant the
-    preflight enforces: 0 overlap, nearest >=258 m), so no NWIextra patch can
-    collide with a test footprint.
+  * "coord" (sensitivity run) -- same frozen test patches and same field/NWI-twin
+    train/val as huc12 (v4: the field anchor is always the HUC12 split), but the
+    NWIextra-family patches that fall INSIDE test HUC12s are no longer dropped:
+    they are footprint-disjoint from field (a design invariant the preflight
+    enforces), so only exact test footprints are held out. They are split
+    train/val by seeded shuffle. This isolates the cost of the HUC12 buffer.
 
 File lists are classification-mode-invariant (binary is a downstream label remap,
 not a different patch set), so `resolve_pools` takes no mode argument.
@@ -37,6 +45,7 @@ module never re-derives them.
 from __future__ import annotations
 
 import argparse
+import json
 import random
 from pathlib import Path
 from typing import Dict, List, Tuple
@@ -47,10 +56,10 @@ import dl_experiment_config as X
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DATA_ROOT = _REPO_ROOT / "Data" / "Training_Data"
 
-TRAIN_RATIO, VAL_RATIO, TEST_RATIO = 0.70, 0.15, 0.15
-# val's share of the (train+val) remainder -- used to partition the NWIextra
-# "extra" patches under the coord regime, which have no field partition to inherit.
-_VAL_OF_TRAINVAL = VAL_RATIO / (TRAIN_RATIO + VAL_RATIO)
+# Val's share of the (train+val) remainder. Field val is sized by PATCHES to this
+# share (prod_split._val_by_patches); the non-field HUC12s and the coord-regime
+# extras, which have no field partition to inherit, use it as a HUC/patch share.
+_VAL_OF_TRAINVAL = 0.15 / 0.85
 
 
 # --- filesystem ---------------------------------------------------------------
@@ -66,42 +75,59 @@ def _list_dir(data_root: Path, dirname: str) -> List[Path]:
     return files
 
 
-# --- field split (the anchor) -------------------------------------------------
+# --- the frozen test split + per-seed field train/val (the anchor) ------------
+
+def load_test_hucs(split_file: Path | str = X.SPLIT_FILE) -> set:
+    """The frozen test HUC12s (test_hucs_v4) as a set of 12-digit strings."""
+    split_file = Path(split_file)
+    if not split_file.exists():
+        raise FileNotFoundError(f"split file not found: {split_file} (copy it from "
+                                f"NYS_Wetlands_Prod/splits/; see factorial_experiment/splits/SOURCE.sha256)")
+    return set(json.loads(split_file.read_text())["test_hucs"])
+
+
+def _val_by_patches(rest_hucs: List[str], n_patch: Dict[str, int]) -> set:
+    """Copied from NYS_Wetlands_Prod prod_split._val_by_patches (keep identical).
+
+    Walk the seed-shuffled HUC12s, adding each one that keeps val within the
+    patch target, so train keeps (almost) the same patch count across seeds.
+    """
+    target = round(sum(n_patch[u] for u in rest_hucs) * _VAL_OF_TRAINVAL)
+    val, total = set(), 0
+    for u in rest_hucs:
+        if total + n_patch[u] <= target:
+            val.add(u)
+            total += n_patch[u]
+    if not val:
+        val.add(min(rest_hucs, key=lambda u: (n_patch[u], u)))
+    return val
+
 
 def field_huc_split(
-    data_root: Path, seed: int, ratios: Tuple[float, float, float] = (TRAIN_RATIO, VAL_RATIO, TEST_RATIO)
+    data_root: Path, seed: int, split_file: Path | str = X.SPLIT_FILE,
 ) -> Tuple[List[str], List[str], List[str]]:
-    """Partition the field HUC12s into (train, val, test) HUC lists by seed.
+    """(train, val, test) HUC12 lists for one seed.
 
-    The 'huc12' regime anchor: whole watersheds are assigned to one split, so a
-    test HUC12 is never trained on by any config. Deterministic for a given seed
-    (sort then seeded shuffle); HUC granularity means seed-to-seed variance is
-    higher than a patch split -- intended, it estimates cross-watershed transfer.
+    Test = the frozen split file's HUC12s (seed-invariant). The remaining field
+    HUC12s are shuffled by `seed` and whole HUC12s go to val until it holds
+    ~15/85 of the train/val patches -- prod_split.resolve_split's rule for
+    stratified ("val_by": "patches") split files. Raises if no field patch falls
+    in a test HUC12 (wrong patch dir or split file).
     """
-    tr, va, te = ratios
-    assert abs(tr + va + te - 1.0) < 1e-6
-    hucs = sorted({X.huc12_of(f) for f in _list_dir(data_root, X.FIELD_TEST_DIR)})
-    random.Random(seed).shuffle(hucs)
-    n = len(hucs)
-    a, b = int(n * tr), int(n * tr) + int(n * va)
-    return hucs[:a], hucs[a:b], hucs[b:]
-
-
-def field_patch_split(
-    data_root: Path, seed: int, ratios: Tuple[float, float, float] = (TRAIN_RATIO, VAL_RATIO, TEST_RATIO)
-) -> Tuple[List[str], List[str], List[str]]:
-    """Partition the field patch basenames into (train, val, test) by seed.
-
-    The 'coord' regime anchor (v1-style patch-level holdout). Keys are field_key()
-    (raw R_Patches basename; all 689 unique).
-    """
-    tr, va, te = ratios
-    assert abs(tr + va + te - 1.0) < 1e-6
-    names = sorted(X.field_key(f) for f in _list_dir(data_root, X.FIELD_TEST_DIR))
-    random.Random(seed).shuffle(names)
-    n = len(names)
-    a, b = int(n * tr), int(n * tr) + int(n * va)
-    return names[:a], names[a:b], names[b:]
+    files = _list_dir(data_root, X.FIELD_TEST_DIR)
+    test_hucs = load_test_hucs(split_file)
+    n_patch: Dict[str, int] = {}
+    for f in files:
+        n_patch[X.huc12_of(f)] = n_patch.get(X.huc12_of(f), 0) + 1
+    present_test = test_hucs & set(n_patch)
+    if not present_test:
+        raise ValueError(f"no field patch falls in the {len(test_hucs)} test HUC12s of "
+                         f"{Path(split_file).name} -- wrong patch dir or split file?")
+    rest = sorted(set(n_patch) - test_hucs)
+    random.Random(seed).shuffle(rest)
+    val = _val_by_patches(rest, n_patch)
+    train = [u for u in rest if u not in val]
+    return sorted(train), sorted(val), sorted(test_hucs)
 
 
 # --- pool resolution ----------------------------------------------------------
@@ -153,11 +179,11 @@ def resolve_pools(
     seed: int,
     leakage_guard: str = X.LEAKAGE_GUARD,
     data_root: Path | str = DEFAULT_DATA_ROOT,
-    ratios: Tuple[float, float, float] = (TRAIN_RATIO, VAL_RATIO, TEST_RATIO),
+    split_file: Path | str = X.SPLIT_FILE,
 ) -> Tuple[List[Path], List[Path], List[Path]]:
     """Return (train_files, val_files, test_files) for one config + seed.
 
-    TEST is always field (R_Patches) at the seed's held-out footprints. TRAIN/VAL
+    TEST is always field (R_Patches) in the frozen test HUC12s. TRAIN/VAL
     come from the config's label directory(ies) filtered by the source-appropriate
     guard (plan 4.6). Mode-invariant. Raises on any test->train/val leakage.
     """
@@ -167,75 +193,45 @@ def resolve_pools(
     X.get_config(config)  # validates name
     rule = X.config_pool_rule(config)
 
-    if leakage_guard == "huc12":
-        train_hucs, val_hucs, test_hucs = (set(s) for s in field_huc_split(data_root, seed, ratios))
-        field = _list_dir(data_root, X.FIELD_TEST_DIR)
-        test = [f for f in field if X.huc12_of(f) in test_hucs]
+    train_hucs, val_hucs, test_hucs = (set(x) for x in field_huc_split(data_root, seed, split_file))
+    field = _list_dir(data_root, X.FIELD_TEST_DIR)
+    test = [f for f in field if X.huc12_of(f) in test_hucs]
+    known_hucs = train_hucs | val_hucs | test_hucs
 
-        if rule in ("anchored", "degrade"):            # fld_*, flddeg
-            # flddeg returns the same FIELD files as anchored; the seeded
-            # wetland->UPL relabel is applied downstream (dl_degrade_labels.py),
-            # train/val only -- test stays undegraded field.
-            train, val = _huc_partition(field, train_hucs, val_hucs)
-        elif rule == "paired":                          # nwi
-            nwi = _list_dir(data_root, "R_Patches_NWI")
-            train, val = _huc_partition(nwi, train_hucs, val_hucs)
-        elif rule == "extra_pool":                      # nwiextra(10): NWI U NWIextra dir(s)
-            pool = [f for d in X.config_patch_dirs(config) for f in _list_dir(data_root, d)]
-            train, val = _huc_partition(pool, train_hucs, val_hucs)
-            otr, ova = _outside_huc_trainval(pool, train_hucs | val_hucs | test_hucs, seed)
-            train, val = train + otr, val + ova
-        elif rule == "hybrid_union":                    # nwifield(10): field U NWIextra dir(s)
-            # Extras = every non-field dir in the config (R_Patches_NWI is never
-            # listed: its footprints are field twins). Outside-field HUC12s go to
-            # the extras only; field patches are all inside field HUC12s.
-            extra = [f for d in X.config_patch_dirs(config) if d != X.FIELD_TEST_DIR
-                     for f in _list_dir(data_root, d)]
-            ftr, fva = _huc_partition(field, train_hucs, val_hucs)
-            etr, eva = _huc_partition(extra, train_hucs, val_hucs)
-            otr, ova = _outside_huc_trainval(extra, train_hucs | val_hucs | test_hucs, seed)
-            train, val = ftr + etr + otr, fva + eva + ova
-        else:
-            raise ValueError(f"unknown pool_rule {rule!r} for config {config!r}")
+    def _extras(files: List[Path]) -> Tuple[List[Path], List[Path]]:
+        """Train/val for NWI-family files: inherit the field HUC12 partition;
+        HUC12s with no field patch go to train/val by whole HUC12; under `coord`
+        the NWIextra-family files inside test HUC12s are kept (seeded split)."""
+        tr, va = _huc_partition(files, train_hucs, val_hucs)
+        otr, ova = _outside_huc_trainval(files, known_hucs, seed)
+        tr, va = tr + otr, va + ova
+        if leakage_guard == "coord":
+            inside = [f for f in files if X.huc12_of(f) in test_hucs and X.is_nwiextra_file(f)]
+            ctr, cva = _seeded_trainval(inside, seed)
+            tr, va = tr + ctr, va + cva
+        return tr, va
 
-    else:  # coord (patch-level field split; footprint-twin guard)
-        train_fld, val_fld, test_fld = (set(s) for s in field_patch_split(data_root, seed, ratios))
-        field = _list_dir(data_root, X.FIELD_TEST_DIR)
-        by_name = {X.field_key(f): f for f in field}
-        test = [by_name[n] for n in sorted(test_fld)]
-
-        if rule in ("anchored", "degrade"):
-            train = [by_name[n] for n in sorted(train_fld)]
-            val = [by_name[n] for n in sorted(val_fld)]
-        elif rule == "paired":
-            nwi = _list_dir(data_root, "R_Patches_NWI")
-            train = [f for f in nwi if X.nwi_field_twin(f) in train_fld]
-            val = [f for f in nwi if X.nwi_field_twin(f) in val_fld]
-        elif rule == "extra_pool":
-            nwi = _list_dir(data_root, "R_Patches_NWI")
-            train = [f for f in nwi if X.nwi_field_twin(f) in train_fld]
-            val = [f for f in nwi if X.nwi_field_twin(f) in val_fld]
-            # NWIextra dirs are footprint-disjoint from field (invariant), so none
-            # can collide with a test patch; partition each by seeded shuffle.
-            # Per-dir (not pooled) so nwiextra's partition is unchanged by the
-            # addition of R_Patches_NWIextra10.
-            for d in X.config_patch_dirs(config):
-                if d == "R_Patches_NWI":
-                    continue
-                etr, eva = _seeded_trainval(_list_dir(data_root, d), seed)
-                train, val = train + etr, val + eva
-        elif rule == "hybrid_union":
-            train = [by_name[n] for n in sorted(train_fld)]
-            val = [by_name[n] for n in sorted(val_fld)]
-            # Per non-field dir (not pooled), as in extra_pool, so nwifield's
-            # NWIextra partition is unchanged by nwifield10's extra dir.
-            for d in X.config_patch_dirs(config):
-                if d == X.FIELD_TEST_DIR:
-                    continue
-                etr, eva = _seeded_trainval(_list_dir(data_root, d), seed)
-                train, val = train + etr, val + eva
-        else:
-            raise ValueError(f"unknown pool_rule {rule!r} for config {config!r}")
+    if rule in ("anchored", "degrade"):            # fld_*, flddeg
+        # flddeg returns the same FIELD files as anchored; the seeded
+        # wetland->UPL relabel is applied downstream (dl_degrade_labels.py),
+        # train/val only -- test stays undegraded field.
+        train, val = _huc_partition(field, train_hucs, val_hucs)
+    elif rule == "paired":                          # nwi: twins of field train/val
+        nwi = _list_dir(data_root, "R_Patches_NWI")
+        train, val = _huc_partition(nwi, train_hucs, val_hucs)
+    elif rule == "extra_pool":                      # nwiextra(10): NWI U NWIextra dir(s)
+        pool = [f for d in X.config_patch_dirs(config) for f in _list_dir(data_root, d)]
+        train, val = _extras(pool)
+    elif rule == "hybrid_union":                    # nwifield(10): field U NWIextra dir(s)
+        # Extras = every non-field dir in the config (R_Patches_NWI is never
+        # listed: its footprints are field twins).
+        extra = [f for d in X.config_patch_dirs(config) if d != X.FIELD_TEST_DIR
+                 for f in _list_dir(data_root, d)]
+        ftr, fva = _huc_partition(field, train_hucs, val_hucs)
+        etr, eva = _extras(extra)
+        train, val = ftr + etr, fva + eva
+    else:
+        raise ValueError(f"unknown pool_rule {rule!r} for config {config!r}")
 
     _assert_no_leakage(config, seed, leakage_guard, train, val, test, data_root)
     return sorted(train, key=lambda f: f.name), sorted(val, key=lambda f: f.name), test

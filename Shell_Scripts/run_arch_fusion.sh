@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # run_arch_fusion.sh -- train ONE config under the multi-branch fusion encoder
-# (--arch mbfusion), the THIRD arm of the v3 architecture comparison.
+# (--arch mbfusion), the THIRD arm of the v4 architecture comparison.
 #
 # Design + rationale: DL_Pipeline_v2/factorial_experiment/PLAN.md Section 6.
 # Mirrors run_arch_compare.sh exactly; introduces no new patterns. Each seed
 # defers to the shared idempotent run_config.sh with:
 #   ARCH=mbfusion  GATE_KERNEL=3
 #   CELL_NAME=<config>_mbfusion          -> distinct cell dir
-#   RESULTS_DIR=Models/results_arch_fusion_v3
+#   RESULTS_DIR=Models/results_arch_fusion_v4
 #     (run_config adds the /<mode>/ level -> <root>/<mode>/<config>_mbfusion/seed<k>)
 #
 # The branch->channel map is NOT passed here. The trainer derives it from the
@@ -17,11 +17,11 @@
 #
 # THREE ARMS, SAME SEEDS -- all three must exist at the same seeds or the paired
 # per-seed comparison silently degrades to however many overlap:
-#   unet       Models/factorial_results_v3/<mode>/<config>/seed<k>          (base grid)
-#   unet3plus  Models/results_arch_v3/<mode>/<config>_unet3plus/seed<k>     (run_arch_compare.sh)
-#   mbfusion   Models/results_arch_fusion_v3/<mode>/<config>_mbfusion/seed<k>  (this script)
+#   unet       Models/factorial_results_v4/<mode>/<config>/seed<k>          (base grid)
+#   unet3plus  Models/results_arch_v4/<mode>/<config>_unet3plus/seed<k>     (run_arch_compare.sh)
+#   mbfusion   Models/results_arch_fusion_v4/<mode>/<config>_mbfusion/seed<k>  (this script)
 #
-# All three default to SEEDS="0 1 2 3 4", so a full v3 grid plus this script and
+# All three default to SEEDS="0 1 2 3 4", so a full v4 grid plus this script and
 # run_arch_compare.sh already line up -- no top-up run is needed.
 #
 # Memory: params are ~1.3x the U-Net, but the binding constraint is ACTIVATIONS --
@@ -47,9 +47,9 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 SEEDS="${SEEDS:-0 1 2 3 4}"
 MODE="${MODE:-multiclass}"
-RESULTS_DIR="${RESULTS_DIR:-$REPO_ROOT/Models/results_arch_fusion_v3}"
-UNET_DIR="$REPO_ROOT/Models/factorial_results_v3/$MODE/$CONFIG"
-U3P_DIR="$REPO_ROOT/Models/results_arch_v3/$MODE/${CONFIG}_unet3plus"
+RESULTS_DIR="${RESULTS_DIR:-$REPO_ROOT/Models/results_arch_fusion_v4}"
+UNET_DIR="$REPO_ROOT/Models/factorial_results_v4/$MODE/$CONFIG"
+U3P_DIR="$REPO_ROOT/Models/results_arch_v4/$MODE/${CONFIG}_unet3plus"
 
 # mbfusion knobs (fair comparison: bf/depth inherited from run_config.sh defaults).
 export ARCH="mbfusion"
@@ -107,6 +107,6 @@ echo
 echo "Then aggregate the three arms on the CPU node after sync-back:"
 echo "  python $REPO_ROOT/Python_Code_Analysis/DL_Pipeline_v2/dl_08b_aggregate_patchcurve.py \\"
 echo "      --arch-compare --config $CONFIG --mode $MODE \\"
-echo "      --arch-dir unet=$REPO_ROOT/Models/factorial_results_v3/$MODE \\"
-echo "      --arch-dir unet3plus=$REPO_ROOT/Models/results_arch_v3/$MODE \\"
+echo "      --arch-dir unet=$REPO_ROOT/Models/factorial_results_v4/$MODE \\"
+echo "      --arch-dir unet3plus=$REPO_ROOT/Models/results_arch_v4/$MODE \\"
 echo "      --arch-dir mbfusion=$RESULTS_DIR/$MODE"

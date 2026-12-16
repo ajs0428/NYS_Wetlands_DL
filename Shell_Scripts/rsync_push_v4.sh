@@ -1,9 +1,9 @@
 #!/bin/bash -l
 set -euo pipefail
 
-# rsync_push_v3.sh
+# rsync_push_v4.sh
 #
-# Push ONLY what a v3 factorial run needs from the CPU node (/ibstorage,
+# Push ONLY what a v4 factorial run needs from the CPU node (/ibstorage,
 # canonical) to a GPU node's local /workdir. The counterpart to
 # rsync_results.sh, which pulls results back.
 #
@@ -12,28 +12,30 @@ set -euo pipefail
 # sweeps ~458 GB, because the repo root carries every previous generation's
 # outputs -- Models/ (276 GB of v1/v2/patchcurve/arch checkpoints) and
 # Data/HUC_DL_Predictions_v2 (154 GB of inference GeoTIFFs). None of it is read
-# by a v3 run: run_config.sh reads only $STATS_DIR + the three patch dirs, and
-# every cell it writes is created fresh under Models/factorial_results_v3/.
-# This script sends the ~14 GB that is actually load-bearing.
+# by a v4 run: run_config.sh reads only $STATS_DIR + the four patch dirs, and
+# every cell it writes is created fresh under Models/factorial_results_v4/.
+# This script sends only what is load-bearing: ~130 GB in v4 (11 GB per 2k-patch
+# dir; R_Patches_NWIextra10 alone is ~95 GB at ~16k patches -- check node space).
 #
 # WHAT GOES (verified against run_config.sh / dl_patch_pools.resolve_pools):
 #   Python_Code_Analysis/DL_Pipeline_v2   pipeline + dl_experiment_config --emit
+#                                         (+ factorial_experiment/splits/test_hucs_v4.json)
 #   Shell_Scripts                         the run_*.sh drivers
-#   Data/Training_Data/stats              the 16 per-config x per-mode stats
+#   Data/Training_Data/stats              the 20 per-config x per-mode stats
 #   Data/Training_Data/R_Patches          field labels (TEST for every cell)
 #   Data/Training_Data/R_Patches_NWI      NWI paired 1:1 to field
 #   Data/Training_Data/R_Patches_NWIextra NWI at extra same-HUC12 locations
-#   Data/Training_Data/R_Patches_NWIextra10 ~10x NWI pool (nwiextra10 arm)
+#   Data/Training_Data/R_Patches_NWIextra10 ~10x NWI pool (nwiextra10 / nwifield10)
 #   Data/NY_HUCS                          HUC12 boundaries for dl_07 masking
 #
-# WHAT STAYS: Models/ (all of it -- v3 cells are written on the node), the
+# WHAT STAYS: Models/ (all of it -- v4 cells are written on the node), the
 # HUC_DL_Predictions_* roots, R_Patches_Merged* (v1/v2 pools), the *_v1/_v2
 # stats dirs, the master stats JSONs (consumed by dl_make_config_stats on the
 # CPU node only), the .venv, and the Docker image tarball (see --with-image:
 # it belongs in /workdir/$USER, NOT inside the repo copy).
 #
 # Usage:
-#   GPU_NODE=cbsugpu10.biohpc.cornell.edu ./rsync_push_v3.sh [-n] [--with-image]
+#   GPU_NODE=cbsugpu10.biohpc.cornell.edu ./rsync_push_v4.sh [-n] [--with-image]
 #
 #   -n | --dry-run  : list what would transfer, move nothing.
 #   --with-image    : also push nys-wetlands-dl.tar.gz to /workdir/$USER/
@@ -75,7 +77,7 @@ PATHS=(
     Data/Training_Data/R_Patches
     Data/Training_Data/R_Patches_NWI
     Data/Training_Data/R_Patches_NWIextra
-    Data/Training_Data/R_Patches_NWIextra10   # ~8.5k patches; nwiextra10 arm (post-freeze, 2026-10-15)
+    Data/Training_Data/R_Patches_NWIextra10   # ~16k patches in v4; nwiextra10 / nwifield10
     # HUC12 boundaries (36 MB). Not a training input -- run_predict_factorial.sh
     # hands this to dl_07_mask_predictions.py to clip each prediction raster to
     # its watershed. Copied from the sibling NYS_Wetlands_Data project, which
@@ -89,7 +91,7 @@ EXCLUDES=(
     --exclude='__pycache__'
     --exclude='.ipynb_checkpoints'
     --exclude='*.pyc'
-    --exclude='*.ckpt'          # no checkpoint is an input to a fresh v3 run
+    --exclude='*.ckpt'          # no checkpoint is an input to a fresh v4 run
     --exclude='.DS_Store'
 )
 
