@@ -63,5 +63,5 @@ Flips and rotations, plus noise and brightness jitter on spectral channels only 
 - **Focal-loss probabilities are underconfident.** Class maps and all factorial metrics (argmax-based) are unaffected, and no calibration step is added.
 
 ## Risks
-- **LiDAR gap.** 38 Prod HUC12s, 6 of them in test, lack LiDAR metrics today. Any HUC12 that can't get LiDAR forces a decision: drop it (the patch set and test set then differ from Prod), or substitute it.
+- **LiDAR content.** Every pool HUC12 now has a LiDAR raster, but some rasters and patches are outdated or incomplete (review of 2026-12-28, CURRENT_RESULTS §9). 5 of the affected patches are in test. They must be rebuilt and re-cut before stats or training. A patch with no LiDAR tile at all needs a decision: drop it (the patch set then differs from Prod's), or accept the fill values.
 - **Training cost.** About 2× the field patches and about 2× the 10× NWI pool. The `nwiextra10` and `nwifield10` cells dominate the run time.

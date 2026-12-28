@@ -2,7 +2,7 @@
 
 How to run things is in [README.md](README.md). This file records the latest results, the evidence for each decision, and what is still open. Every number should name its source file under `Models/*_v4/.../analysis/` (or the check that produced it).
 
-**Status (2026-12-16):** the code port is done and tested on CPU against a synthetic data root. Upstream data (the LiDAR gap, factorial-profile field patches, NWI 1×/2×/10× patches) is next. **No v4 cell has trained yet**, so §1–§5 are placeholders.
+**Status (2026-12-28):** the code port is done and tested on CPU, and all four v4 patch dirs are synced. The LiDAR in some patches must be fixed upstream first (§9). **No v4 cell has trained yet**, so §1–§5 are placeholders.
 
 ---
 
@@ -120,16 +120,24 @@ The code stays at tag `factorial-v3`; the v3 analysis CSVs are tracked in git at
    tar tzf Models/archive/factorial_v3_results_small.tar.gz | wc -l
    tar czf Models/archive/factorial_v3_stats.tar.gz Data/Training_Data/stats Data/Training_Data/*normalization_stats*.json
    ```
-2. **Delete, after checking the archives** (~1 TB):
-   - `Models/factorial_results_v3` (159 G), `Models/results_arch_v3` (15 G), `Models/results_arch_fusion_v3` (25 G)
-   - `Data/HUC_DL_Predictions_v3{,_masked,_mbfusion,_mbfusion_masked,_unet3plus,_unet3plus_masked}` (~520 G)
-   - v3 patch dirs before the Phase B sync: `Data/Training_Data/R_Patches` (4.5 G), `R_Patches_NWI` (4.5 G), `R_Patches_NWIextra` (4.7 G), `R_Patches_NWIextra10` (36 G)
-   - Older generations (optional): `R_Patches_Merged*`, `stats_v1`, `stats_v2`, `*_v1/_v2` master stats, `HUC_DL_Stacks_Extracted_Values.json` (v4 doesn't read it), and the v1/v2/patchcurve `Models/` trees.
-3. **git:** `git rm -r --cached Models/factorial_results_v3 Models/results_arch_v3 Models/results_arch_fusion_v3` (830 tracked files; the history keeps them).
+   Also archived (`factorial_v3_results_extra.tar.gz`, 720 files): per-channel SHAP `.npz`, `metrics.csv`, `.meta.json`, `hparams.yaml`, `training_history_*.json`.
+
+   **Done 2026-12-28.** All three archives were checked byte for byte against the originals (805 + 27 + 720 files). `Models/archive/` is not in git.
+2. **Delete:**
+   - **Done 2026-12-28:** the v3 `.ckpt` files (100, ~152 GB) and the v3 stats JSONs.
+   - **Keep for now:** the 120 v3 `.safetensors` (~61 GB) and their `.meta.json`, in `Models/factorial_results_v3`, `Models/results_arch_v3` and `Models/results_arch_fusion_v3`. **Don't delete these folders:** the weights are in no archive, and v3 can't be re-predicted or re-evaluated without them.
+   - Still to delete: `Data/HUC_DL_Predictions_v3{,_masked,_mbfusion,_mbfusion_masked,_unet3plus,_unet3plus_masked}` (~520 G, not archived) and the v3 patches in `Data/_superseded_20261226_patches_v3/`. The `R_Patches*` dirs in `Data/Training_Data/` now hold the **v4** patches; don't delete them as v3.
+   - Older generations (optional, not archived): `R_Patches_Merged*`, `stats_v1`, `stats_v2`, `HUC_DL_Stacks_Extracted_Values.json` (v4 doesn't read it), and the v1/v2/patchcurve `Models/` trees.
+3. **git: done 2026-12-28** (`1b5b78c`). The 830 tracked v3 result files are untracked but still on disk; the history keeps them.
 
 ---
 
 ## 9. Still open
-- **LiDAR gap:** 38 Prod HUC12s (6 of them test) need LiDAR metrics before the field patches can be built (README §A.1). A HUC12 without point-cloud coverage needs a decision before anything trains.
+- **LiDAR content (blocks stats and training; review of 2026-12-28).** Every pool HUC12 has a raster, but these patches must be re-cut after the upstream rasters are fixed:
+  - *HUC raster older than its tiles*, so real returns are missing (>5% of pixels): 52 field (5 in test, HUC 043001060104), 41 NWIextra, 486 NWIextra10. Clusters 2, 39, 64, 67, 102, 116, 123, 225. `Lidar_HUC_Processing.R` skips existing rasters, so move the old ones aside first.
+  - *Patch cut before its HUC raster was rebuilt:* 1 field, 14 NWIextra, 322 NWIextra10. Clusters 1, 8, 26, 30, 36, 62, 73, 176, 205, 223.
+  - *Wrong LiDAR bands:* 196 NWIextra10 in HUC 041402011001 (cluster 83), from the old-format tile `u_3945071600_metrics.tif`.
+  - The NWI twins of the affected field patches need re-cutting too. The preflight only catches the wrong-band case.
+- **No LiDAR tile at all:** 1 field patch (cluster 64, HUC 041402010202, patch 33; not in test) and about 15 NWIextra10 patches hold only fill values. Decide whether to drop them.
+- **Preflight FAIL:** 4 NWIextra patches are in HUC 042900060408, which has no field patches. Drop them or relax the check.
 - The NWIextra10 pool roughly doubles to ~16k patches, which about doubles the training time of the `nwiextra10` and `nwifield10` cells. Plan GPU reservations around that.
-- One Prod vector file has no `PatchGroup` column, so its patches get no NWI twin. The count will be known after the NWI build (preflight WARN).
