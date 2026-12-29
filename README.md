@@ -112,9 +112,9 @@ The v4 field patches are the `R_Patches_Prod` footprints (`R_Patches_Vector_Prod
    If the tile download finds no coverage, refresh the indexes first (`download_lidar_indexes.R`, then `build_lidar_index.R`). **If any HUC12 has no point cloud at all, stop.** Dropping it changes the patch set and breaks comparability with Prod.
 2. **Field patches.** Rasterize to their own folder. `patch_out_dir()` refuses to write into `R_Patches_Prod/`.
    ```bash
-   HUC_STACK_PROFILE=factorial PATCH_OUT_DIR=Data/Training_Data/R_Patches_Factorial/ \
-     sbatch Shell_Scripts/raster_chipspatches_dl.sh Data/Training_Data/R_Patches_Vector_Prod/ 1 vectors
+   bash Shell_Scripts/cut_factorial_field.sh            # all clusters; or a list, e.g. 26,30,67
    ```
+   Use this wrapper, not a bare `sbatch`: without `HUC_STACK_PROFILE` and `PATCH_OUT_DIR` the job rewrites `R_Patches_Prod/` with no LiDAR. The job log must say `HUC_STACK_PROFILE=factorial`.
 3. **NWI vectors from the Prod footprints.** First move the v3 vector gpkgs aside (e.g. to `R_Patches_Vector_NWI_superseded_20261216/`, likewise for `NWIextra` and `NWIextra10`).
    ```bash
    export SRC_VECTOR_DIR=Data/Training_Data/R_Patches_Vector_Prod/
@@ -134,11 +134,19 @@ The v4 field patches are the `R_Patches_Prod` footprints (`R_Patches_Vector_Prod
 No global min/max JSON is needed, because p1p99 comes from the patches.
 
 ### B. Bring the data in (CPU node)
+Full paths, so it does the same thing from any folder. Run it only when no patch job is running (`squeue -u $USER`).
 ```bash
-D=/ibstorage/anthony/NYS_Wetlands_Data/Data/Training_Data; T=Data/Training_Data
-rsync -a --delete $D/R_Patches_Factorial/ $T/R_Patches/
-for d in NWI NWIextra NWIextra10; do rsync -a --delete $D/R_Patches_$d/ $T/R_Patches_$d/; done
-python $PIPE/dl_check_patch_parity.py          # basenames + 22 shared bands == R_Patches_Prod; lidar present
+PY=/workdir/ajs544/miniconda3/envs/wetland-cnn/bin/python
+DL=/ibstorage/anthony/NYS_Wetlands_DL
+P=$DL/Python_Code_Analysis/DL_Pipeline_v2
+S=/ibstorage/anthony/NYS_Wetlands_Data/Data/Training_Data
+T=$DL/Data/Training_Data
+$PY $P/dl_check_lidar_freshness.py       # must show 0 to rebuild and 0 to re-cut; if not, stop
+rsync -a --delete $S/R_Patches_Factorial/ $T/R_Patches/
+for d in NWI NWIextra NWIextra10; do
+  rsync -a --delete $S/R_Patches_$d/ $T/R_Patches_$d/
+done
+$PY $P/dl_check_patch_parity.py          # basenames + 22 shared bands == R_Patches_Prod; lidar present
 ```
 `--delete` assumes the v3 patch dirs have been archived or removed (see CURRENT_RESULTS.md §"Retiring v3").
 

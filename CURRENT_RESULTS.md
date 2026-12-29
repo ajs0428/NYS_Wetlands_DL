@@ -2,7 +2,7 @@
 
 How to run things is in [README.md](README.md). This file records the latest results, the evidence for each decision, and what is still open. Every number should name its source file under `Models/*_v4/.../analysis/` (or the check that produced it).
 
-**Status (2026-12-28):** the code port is done and tested on CPU, and all four v4 patch dirs are synced. The LiDAR in some patches must be fixed upstream first (§9). **No v4 cell has trained yet**, so §1–§5 are placeholders.
+**Status (2026-12-29):** the code port is done and tested on CPU, and all four v4 patch dirs are synced. The LiDAR problems found in review are fixed (§9); stats and preflight are next. **No v4 cell has trained yet**, so §1–§5 are placeholders.
 
 ---
 
@@ -126,18 +126,17 @@ The code stays at tag `factorial-v3`; the v3 analysis CSVs are tracked in git at
 2. **Delete:**
    - **Done 2026-12-28:** the v3 `.ckpt` files (100, ~152 GB) and the v3 stats JSONs.
    - **Keep for now:** the 120 v3 `.safetensors` (~61 GB) and their `.meta.json`, in `Models/factorial_results_v3`, `Models/results_arch_v3` and `Models/results_arch_fusion_v3`. **Don't delete these folders:** the weights are in no archive, and v3 can't be re-predicted or re-evaluated without them.
-   - Still to delete: `Data/HUC_DL_Predictions_v3{,_masked,_mbfusion,_mbfusion_masked,_unet3plus,_unet3plus_masked}` (~520 G, not archived) and the v3 patches in `Data/_superseded_20261226_patches_v3/`. The `R_Patches*` dirs in `Data/Training_Data/` now hold the **v4** patches; don't delete them as v3.
+   - Still to delete: `Data/HUC_DL_Predictions_v3{,_masked,_mbfusion,_mbfusion_masked,_unet3plus,_unet3plus_masked}` (~520 G, not archived).
+   - **Keep for now:** `Data/_superseded_20261226_patches_v3/`. Its `R_Patches` is the only known copy of the v3 field patches, because the one in `NYS_Wetlands_Data` was overwritten on 2026-12-28.
+   - The `R_Patches*` dirs in `Data/Training_Data/` now hold the **v4** patches; don't delete them as v3.
    - Older generations (optional, not archived): `R_Patches_Merged*`, `stats_v1`, `stats_v2`, `HUC_DL_Stacks_Extracted_Values.json` (v4 doesn't read it), and the v1/v2/patchcurve `Models/` trees.
 3. **git: done 2026-12-28** (`1b5b78c`). The 830 tracked v3 result files are untracked but still on disk; the history keeps them.
 
 ---
 
 ## 9. Still open
-- **LiDAR content (blocks stats and training; review of 2026-12-28).** Every pool HUC12 has a raster, but these patches must be re-cut after the upstream rasters are fixed:
-  - *HUC raster older than its tiles*, so real returns are missing (>5% of pixels): 52 field (5 in test, HUC 043001060104), 41 NWIextra, 486 NWIextra10. Clusters 2, 39, 64, 67, 102, 116, 123, 225. `Lidar_HUC_Processing.R` skips existing rasters, so move the old ones aside first.
-  - *Patch cut before its HUC raster was rebuilt:* 1 field, 14 NWIextra, 322 NWIextra10. Clusters 1, 8, 26, 30, 36, 62, 73, 176, 205, 223.
-  - *Wrong LiDAR bands:* 196 NWIextra10 in HUC 041402011001 (cluster 83), from the old-format tile `u_3945071600_metrics.tif`.
-  - The NWI twins of the affected field patches need re-cutting too. The preflight only catches the wrong-band case.
-- **No LiDAR tile at all:** 1 field patch (cluster 64, HUC 041402010202, patch 33; not in test) and about 15 NWIextra10 patches hold only fill values. Decide whether to drop them.
-- **Preflight FAIL:** 4 NWIextra patches are in HUC 042900060408, which has no field patches. Drop them or relax the check.
+- **LiDAR content: fixed 2026-12-29.** The outdated HUC rasters and the wrong-band tile (cluster 83) were rebuilt and the affected patches re-cut. A pixel check of all 22,381 patches found every one equal to its current HUC raster. `dl_check_lidar_freshness.py` catches a recurrence; run it before every sync.
+  - Final counts: field 2,035, NWI 2,035, NWIextra 2,031, NWIextra10 16,280. NWIextra10 gained 192 patches that the old rasters didn't reach. NWIextra lost 4 (HUC 042900060408, which has no field patches).
+  - Left as is: 3 field and 4 NWIextra10 patches still have fill where a tile has real returns, on 5-24% of pixels. None are in test.
+- **No LiDAR tile at all:** 1 field patch (cluster 64, HUC 041402010202, patch 33) and 8 NWIextra10 patches hold only fill values. None are in test. Kept, so the field set still matches Prod's.
 - The NWIextra10 pool roughly doubles to ~16k patches, which about doubles the training time of the `nwiextra10` and `nwifield10` cells. Plan GPU reservations around that.
