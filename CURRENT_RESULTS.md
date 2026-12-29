@@ -137,6 +137,16 @@ The code stays at tag `factorial-v3`; the v3 analysis CSVs are tracked in git at
 ## 9. Still open
 - **LiDAR content: fixed 2026-12-29.** The outdated HUC rasters and the wrong-band tile (cluster 83) were rebuilt and the affected patches re-cut. A pixel check of all 22,381 patches found every one equal to its current HUC raster. `dl_check_lidar_freshness.py` catches a recurrence; run it before every sync.
   - Final counts: field 2,035, NWI 2,035, NWIextra 2,031, NWIextra10 16,280. NWIextra10 gained 192 patches that the old rasters didn't reach. NWIextra lost 4 (HUC 042900060408, which has no field patches).
-  - Left as is: 3 field and 4 NWIextra10 patches still have fill where a tile has real returns, on 5-24% of pixels. None are in test.
-- **No LiDAR tile at all:** 1 field patch (cluster 64, HUC 041402010202, patch 33) and 8 NWIextra10 patches hold only fill values. None are in test. Kept, so the field set still matches Prod's.
+- **LiDAR gaps left in the patches (accepted 2026-12-29).** `Lidar_HUC_Processing.R` (in NYS_Wetlands_Data) fills missing LiDAR with "100% open ground" (1, 0, 0). The nodata mask only catches NaN, so filled pixels are trained on and scored; the preflight has no check for them. Shares are of non-test (train/val) pixels, from the 2026-12-29 pixel check:
+
+  | Gap | Patches | Share of pixels | Masked? |
+  |---|---|---|---|
+  | NaN along HUC edges | 9 field | 0.14% of field | yes |
+  | Fill where a tile has real returns (>5% of pixels) | 3 field, 4 NWIextra10 | at most 0.12% of field, 0.004% of NWIextra10 | no |
+  | No LiDAR tile at all | 1 field (cluster 64, HUC 041402010202, patch 33), 8 NWIextra10 | 0.06% of field, 0.05% of NWIextra10 | no |
+  | All fill where no tile has a value (includes the row above) | many, mostly partial | 2.0% of field, 1.2% of NWIextra, 1.3% of NWIextra10 | no |
+
+  - In test: none of the first three rows, but 1.3% of field test pixels are fill, and 3 of the 267 field test patches are more than 25% filled (none above 50%).
+  - Some of the fill may be harmless (e.g. open water with no returns); this was not separated out. About 1% of field pixels are coded open where CHM is above 5 m, from fill and from the LiDAR itself.
+  - Kept because the share is small, every config is scored on the same pixels, and dropping field patches would break the match with Prod. Any bias should run against the LiDAR configs, but the effect on training has not been measured.
 - The NWIextra10 pool roughly doubles to ~16k patches, which about doubles the training time of the `nwiextra10` and `nwifield10` cells. Plan GPU reservations around that.
