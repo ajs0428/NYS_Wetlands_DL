@@ -21,7 +21,7 @@ How to run things is in [README.md](README.md). This file records the latest res
 ## 5. HUC inference
 *Pending.* `Data/HUC_DL_Predictions_v4/`. Probabilities from a focal-loss model are underconfident (Prod: T ≈ 0.35), so the `_probs.tif` outputs are uncalibrated and the class maps are what to use.
 
-**Sanity anchor for §1:** binary `fld_chmret_leafoff`'s seed mean should land near Prod p027's (WET IoU 0.729 on `test_hucs_v4`, from `NYS_Wetlands_Prod/CURRENT_RESULTS.md` §3). Three things legitimately differ: v4 adds the LiDAR fractions, selects on min val/loss, and trains 50 epochs. A large gap points to a port bug.
+**Sanity anchor for §1:** binary `fld_chmret_leafoff`'s seed mean should land near Prod p027's (WET IoU 0.729 on `test_hucs_v4`, from `NYS_Wetlands_Prod/CURRENT_RESULTS.md` §3). Three things legitimately differ (plus the terrain bands of 7 training patches, §9): v4 adds the LiDAR fractions, selects on min val/loss, and trains 50 epochs. A large gap points to a port bug.
 
 ---
 
@@ -135,6 +135,12 @@ The code stays at tag `factorial-v3`; the v3 analysis CSVs are tracked in git at
 ---
 
 ## 9. Still open
+- **Bad terrain raster for HUC 042900030804 (cluster 81): fixed 2026-12-29.** The raster was rebuilt and the patches re-cut and synced. All 80 match the rebuilt raster, and the stats were then regenerated (preflight green).
+  - **Fault:** the HUC's terrain raster had been saved as uint32. `slope_local`, `TPI_local`, `meanc_local` and `dmv_local` lost their decimals, and about half the pixels of the last three were empty. `Geomorph_local` was unaffected. The raster was rebuilt as float32 (job 823496).
+  - **Affected:** 80 patches, none in test: 7 field, 7 NWI, 10 NWIextra, 56 NWIextra10. The nodata mask uses all 24 bands, so 66–70% of their pixels would have been ignored in every config (about 0% after the fix). No v4 cell had trained on them.
+  - **Other HUC12s:** none found. All 214 terrain rasters behind the v4 patches are float32, and one patch per HUC12 in each patch folder showed no other case.
+  - **Difference from Prod:** `R_Patches_Prod` keeps the old values, because p027 was trained on them. `dl_check_patch_parity.py` therefore reports PARITY FAILED for exactly these 7 field patches (`info_jc_cluster_81_huc_042900030804_patch_{109,251,284,347,407,423,438}`), in those four bands only. This is expected; any other difference needs explaining.
+  - Stats: the master and all 20 config files were regenerated after the sync (2026-12-29, 18:06–19:32). The preflight does not detect this kind of fault, so compare patches with their rasters after any terrain rebuild.
 - **LiDAR content: fixed 2026-12-29.** The outdated HUC rasters and the wrong-band tile (cluster 83) were rebuilt and the affected patches re-cut. A pixel check of all 22,381 patches found every one equal to its current HUC raster. `dl_check_lidar_freshness.py` catches a recurrence; run it before every sync.
   - Final counts: field 2,035, NWI 2,035, NWIextra 2,031, NWIextra10 16,280. NWIextra10 gained 192 patches that the old rasters didn't reach. NWIextra lost 4 (HUC 042900060408, which has no field patches).
 - **LiDAR gaps left in the patches (accepted 2026-12-29).** `Lidar_HUC_Processing.R` (in NYS_Wetlands_Data) fills missing LiDAR with "100% open ground" (1, 0, 0). The nodata mask only catches NaN, so filled pixels are trained on and scored; the preflight has no check for them. Shares are of non-test (train/val) pixels, from the 2026-12-29 pixel check:
