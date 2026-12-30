@@ -24,7 +24,7 @@
 # Example: MODE=binary run_config.sh nwiextra_chmret_leafoff 0
 #
 # Knobs (env overrides): MODE(multiclass|binary) LEAKAGE_GUARD(huc12|coord)
-#   EPOCHS BATCH_SIZE BASE_FILTERS DEPTH PRECISION
+#   EPOCHS BATCH_SIZE WORKERS BASE_FILTERS DEPTH PRECISION
 #   STATS_DIR DATA_ROOT RESULTS_DIR PYTHON DRY_RUN
 #   Results root is mode-tokened: RESULTS_DIR/<mode>/<config>/seed<k>/.
 #
@@ -65,6 +65,7 @@ DEPTH="${DEPTH:-5}"
 EPOCHS="${EPOCHS:-50}"
 BATCH_SIZE="${BATCH_SIZE:-16}"
 PRECISION="${PRECISION:-16-mixed}"
+WORKERS="${WORKERS:-16}"   # DataLoader processes; keep it the same for every cell
 
 # --- Follow-on-study knobs (default to base-factorial behavior) ---
 CAT_CHANNELS="${CAT_CHANNELS:-64}"
@@ -124,7 +125,7 @@ run "$PYTHON" "$PIPE/dl_04_train_lightning.py" \
     --stats-dir "$STATS_DIR" --data-root "$DATA_ROOT" \
     --leakage-guard "$LEAKAGE_GUARD" \
     --output-dir "$CELL" \
-    --epochs "$EPOCHS" --batch-size "$BATCH_SIZE" \
+    --epochs "$EPOCHS" --batch-size "$BATCH_SIZE" --workers "$WORKERS" \
     --base-filters "$BASE_FILTERS" --depth "$DEPTH" \
     --arch "$ARCH" --precision "$PRECISION" \
     --ce-weight "$CE_WEIGHT" --dice-weight "$DICE_WEIGHT" --focal-gamma "$FOCAL_GAMMA" \
@@ -150,7 +151,7 @@ if [[ "${DRY_RUN:-0}" != "1" ]]; then
     TRAIN_STATS_PATH="$TRAIN_STATS_PATH" EVAL_STATS_PATH="$EVAL_STATS_PATH" \
     EVAL_CONFIG="$EVAL_CONFIG" CKPT="${CKPT:-}" ARCH="$ARCH" \
     BASE_FILTERS="$BASE_FILTERS" DEPTH="$DEPTH" EPOCHS="$EPOCHS" \
-    BATCH_SIZE="$BATCH_SIZE" PRECISION="$PRECISION" CE_WEIGHT="$CE_WEIGHT" \
+    BATCH_SIZE="$BATCH_SIZE" WORKERS="$WORKERS" PRECISION="$PRECISION" CE_WEIGHT="$CE_WEIGHT" \
     DICE_WEIGHT="$DICE_WEIGHT" FOCAL_GAMMA="$FOCAL_GAMMA" GIT_COMMIT="$GIT_COMMIT" \
     DATA_ROOT="$DATA_ROOT" CAT_CHANNELS="$CAT_CHANNELS" DEEP_SUPERVISION="$DEEP_SUPERVISION" \
     N_PATCHES="${N_PATCHES:-}" GATE_KERNEL="$GATE_KERNEL" PIPE="$PIPE" \
@@ -238,6 +239,7 @@ manifest = {
     "branches": branches,
     "epochs": int(os.environ["EPOCHS"]),
     "batch_size": int(os.environ["BATCH_SIZE"]),
+    "num_workers": int(os.environ["WORKERS"]),
     "n_patches": int(os.environ["N_PATCHES"]) if os.environ.get("N_PATCHES") else None,
     "precision": os.environ["PRECISION"],
     "train_stats": Path(os.environ["TRAIN_STATS_PATH"]).name,

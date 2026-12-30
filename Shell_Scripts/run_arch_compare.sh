@@ -23,13 +23,13 @@
 #                                        -> <root>/<mode>/<config>_unet3plus/seed<k>)
 #
 # Memory: UNet3+ at bf=64/d5 is heavy. Defaults to 16-mixed (factorial default)
-# and a reduced batch size (8); drop to BATCH_SIZE=4 if you hit OOM. eval auto-
+# and batch 16, matching the U-Net grid (fits an 80 GB A100). On OOM lower all arms together. eval auto-
 # detects arch from the checkpoint, so no extra flags are needed downstream.
 #
 # Usage:    run_arch_compare.sh <config>
 # Example:  run_arch_compare.sh fld_chmret_leafoff
 # Knobs:    MODE=multiclass|binary  SEEDS="0 1 2 3 4"  CAT_CHANNELS=64  DEEP_SUPERVISION=1
-#           BATCH_SIZE=8  plus all run_config.sh env.  DRY_RUN=1 to print the plan.
+#           BATCH_SIZE=16  plus all run_config.sh env.  DRY_RUN=1 to print the plan.
 #
 # Long job: launch inside screen/tmux on the GPU node.
 set -uo pipefail
@@ -48,7 +48,7 @@ BASELINE_DIR="$REPO_ROOT/Models/factorial_results_v4/$MODE/$CONFIG"
 export ARCH="unet3plus"
 export DEEP_SUPERVISION="${DEEP_SUPERVISION:-1}"
 export CAT_CHANNELS="${CAT_CHANNELS:-64}"
-export BATCH_SIZE="${BATCH_SIZE:-8}"
+export BATCH_SIZE="${BATCH_SIZE:-16}"
 export CELL_NAME="${CONFIG}_unet3plus"
 export RESULTS_DIR MODE
 

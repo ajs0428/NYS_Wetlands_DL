@@ -26,7 +26,7 @@
 #
 # Memory: params are ~1.3x the U-Net, but the binding constraint is ACTIVATIONS --
 # at level 0 the fused tensor is 144 channels at 256^2 vs the U-Net's 64 (2.25x).
-# Defaults to BATCH_SIZE=8; halve to 4 on CUDA OOM. Lighter than UNet3+.
+# Defaults to BATCH_SIZE=16 like the U-Net grid (fits an 80 GB A100). Lighter than UNet3+.
 #
 # Watch for gate collapse: TensorBoard scalars train/gate_entropy/level0..5.
 # Healthy is near log(n_branch) (1.386 for 4 branches); a run trending toward 0
@@ -35,7 +35,7 @@
 # Usage:    run_arch_fusion.sh <config>
 # Example:  run_arch_fusion.sh fld_chmret_leafoff
 # Knobs:    MODE=multiclass|binary  SEEDS="0 1 2 3 4"  GATE_KERNEL=3
-#           BATCH_SIZE=8  plus all run_config.sh env.  DRY_RUN=1 to print the plan.
+#           BATCH_SIZE=16  plus all run_config.sh env.  DRY_RUN=1 to print the plan.
 #
 # Long job: launch inside screen/tmux on the GPU node.
 set -uo pipefail
@@ -54,7 +54,7 @@ U3P_DIR="$REPO_ROOT/Models/results_arch_v4/$MODE/${CONFIG}_unet3plus"
 # mbfusion knobs (fair comparison: bf/depth inherited from run_config.sh defaults).
 export ARCH="mbfusion"
 export GATE_KERNEL="${GATE_KERNEL:-3}"
-export BATCH_SIZE="${BATCH_SIZE:-8}"
+export BATCH_SIZE="${BATCH_SIZE:-16}"
 export CELL_NAME="${CONFIG}_mbfusion"
 export RESULTS_DIR MODE
 

@@ -142,6 +142,6 @@ if [[ "$WITH_IMAGE" -eq 1 ]]; then
     rsync "${IMG_OPTS[@]}" "$IMG" "$REMOTE_USER@$GPU_NODE:/workdir/$REMOTE_USER/"
 fi
 
-echo "[done] staged. On the node:  docker1 run --rm --gpus all --shm-size=8g \\"
+echo "[done] staged. On the node:  docker1 run --rm --gpus all --shm-size=32g \\"
 echo "         --user \$(id -u):\$(id -g) -v $REMOTE_ROOT:/app -e TMPDIR=/app/tmp \\"
 echo "         nys-wetlands-dl bash Shell_Scripts/run_factorial.sh"

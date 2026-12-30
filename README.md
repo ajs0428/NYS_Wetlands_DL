@@ -168,7 +168,7 @@ python $PIPE/dl_preflight_check.py                                     # must be
 1. Push from the CPU node (see §6.1): `GPU_NODE=cbsugpu07.biohpc.cornell.edu bash Shell_Scripts/rsync_push_v4.sh [-n] [--with-image]`
 2. **Smoke test:** one cell per arch at 1 epoch into a scratch root:
    ```bash
-   R="docker1 run --rm --gpus all --shm-size=8g --user $(id -u):$(id -g) -v /workdir/$USER/nys_wetlands:/app -e TMPDIR=/app/tmp"
+   R="docker1 run --rm --gpus all --shm-size=32g --user $(id -u):$(id -g) -v /workdir/$USER/nys_wetlands:/app -e TMPDIR=/app/tmp"
    $R -e EPOCHS=1 -e SEEDS=0 -e MODE=binary -e RESULTS_DIR=/app/Models/smoke_v4 nys-wetlands-dl bash Shell_Scripts/run_config.sh fld_chmret_leafoff 0
    $R -e EPOCHS=1 -e SEEDS=0 -e MODE=binary -e RESULTS_DIR=/app/Models/smoke_v4_u3p nys-wetlands-dl bash Shell_Scripts/run_arch_compare.sh fld_chmret_leafoff
    $R -e EPOCHS=1 -e SEEDS=0 -e MODE=binary -e RESULTS_DIR=/app/Models/smoke_v4_mbf nys-wetlands-dl bash Shell_Scripts/run_arch_fusion.sh fld_chmret_leafoff
@@ -177,7 +177,7 @@ python $PIPE/dl_preflight_check.py                                     # must be
    ```bash
    $R nys-wetlands-dl bash Shell_Scripts/run_factorial.sh
    ```
-4. **Architecture arms:** 2 arms × 2 modes × 5 seeds = 20 cells. The arm drivers take one `MODE` per call. Watch `train/gate_entropy/level*` for mbfusion (healthy ≈ 1.386).
+4. **Architecture arms:** 2 arms × 2 modes × 5 seeds = 20 cells. The arm drivers take one `MODE` per call. Watch `train/gate_entropy/level*` for mbfusion (max 1.386; it falls at deep levels as gates pick a branch per pixel, so check branch shares with `run_export_gates.sh` before calling it collapse).
    ```bash
    for m in multiclass binary; do
      $R -e MODE=$m nys-wetlands-dl bash Shell_Scripts/run_arch_compare.sh fld_chmret_leafoff
@@ -186,7 +186,7 @@ python $PIPE/dl_preflight_check.py                                     # must be
    ```
 5. **Before teardown:** SHAP for both modes, mbfusion gate rasters, HUC predictions (§F).
 
-Knobs go through `-e` (container paths, `/app/...`): `MODES`, `MODE`, `CONFIGS`, `SEEDS`, `EPOCHS`, `BATCH_SIZE` (16 base / 8 arms), `LEAKAGE_GUARD`, `RESULTS_DIR`, `STATS_DIR`, `DRY_RUN=1`. A host-side `VAR=x docker1 run …` does **not** reach the container.
+Knobs go through `-e` (container paths, `/app/...`): `MODES`, `MODE`, `CONFIGS`, `SEEDS`, `EPOCHS`, `BATCH_SIZE` (16 everywhere), `WORKERS` (16; same for every cell), `LEAKAGE_GUARD`, `RESULTS_DIR`, `STATS_DIR`, `DRY_RUN=1`. A host-side `VAR=x docker1 run …` does **not** reach the container.
 
 ### E. Pull back and aggregate (CPU node)
 ```bash
@@ -239,7 +239,7 @@ docker build --platform linux/amd64 -t nys-wetlands-dl . && docker save nys-wetl
 # push with rsync_push_v4.sh --with-image, then on the GPU node:
 docker1 load -i /workdir/$USER/nys-wetlands-dl.tar.gz
 ```
-`--shm-size=8g` is required, because the 64 MB default crashes DataLoader workers with a bus error. `--user $(id -u):$(id -g)` makes the outputs yours. Mounting the repo at `/app` keeps the scripts in step with the host copy.
+`--shm-size=32g` is required, because the 64 MB default crashes DataLoader workers with a bus error. `--user $(id -u):$(id -g)` makes the outputs yours. Mounting the repo at `/app` keeps the scripts in step with the host copy.
 
 ### 6.3 Monitoring
 `Shell_Scripts/run_tensorboard.sh`. BioHPC allows web ports 8009–8039. If TensorBoard reports duplicate plugins in a RHEL venv, remove `tb_env/lib64`.
