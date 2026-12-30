@@ -90,7 +90,7 @@ Data/HUC_DL_Predictions_v4/
 ## 3. Environment
 
 - **CPU node** (prep, stats, preflight, aggregation): `conda activate wetland-cnn` (`/workdir/ajs544/miniconda3/envs/wetland-cnn/bin/python`). It has no Lightning, so training and prediction run only in Docker.
-- **GPU node** (`cbsugpu09` / `cbsugpu10`): the `nys-wetlands-dl` Docker image, run with `docker1`. See §6.
+- **GPU node** (`cbsugpu07`): the `nys-wetlands-dl` Docker image, run with `docker1`. See §6.
 - **uv** (`uv sync`; add `--extra-index-url https://download.pytorch.org/whl/cu121` for CUDA) or the conda env file `Python_Code_Analysis/wetland-cnn-env.yml`.
 
 ---
@@ -165,7 +165,7 @@ python $PIPE/dl_preflight_check.py                                     # must be
 **Commit** the code before GPU time, so every manifest records a clean SHA.
 
 ### D. GPU runs (GPU node, in `tmux`)
-1. Push from the CPU node (see §6.1): `GPU_NODE=cbsugpu10.biohpc.cornell.edu bash Shell_Scripts/rsync_push_v4.sh [-n] [--with-image]`
+1. Push from the CPU node (see §6.1): `GPU_NODE=cbsugpu07.biohpc.cornell.edu bash Shell_Scripts/rsync_push_v4.sh [-n] [--with-image]`
 2. **Smoke test:** one cell per arch at 1 epoch into a scratch root:
    ```bash
    R="docker1 run --rm --gpus all --shm-size=8g --user $(id -u):$(id -g) -v /workdir/$USER/nys_wetlands:/app -e TMPDIR=/app/tmp"
@@ -190,7 +190,7 @@ Knobs go through `-e` (container paths, `/app/...`): `MODES`, `MODE`, `CONFIGS`,
 
 ### E. Pull back and aggregate (CPU node)
 ```bash
-SERVER="$USER@cbsugpu10.biohpc.cornell.edu:" \
+SERVER="$USER@cbsugpu07.biohpc.cornell.edu:" \
 REMOTE_RESULTS="/workdir/$USER/nys_wetlands/Models/factorial_results_v4" \
 LOCAL_DEST="/ibstorage/anthony/NYS_Wetlands_DL/Models/factorial_results_v4" \
   Shell_Scripts/rsync_results.sh --metrics-only       # repeat for results_arch_v4, results_arch_fusion_v4
