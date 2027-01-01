@@ -1,0 +1,4 @@
+config,mode,arch,params,gflops,sec_per_epoch,epochs_run,fit_seconds,params_x_baseline
+fld_chmret_leafoff,multiclass,unet,125269188.0,122.0,14.648000000000001,34.6,506.71999999999997,1.0
+fld_chmret_leafoff,multiclass,unet3plus,99800088.0,534.0,43.256,28.0,1211.06,0.7966850395805232
+fld_chmret_leafoff,multiclass,mbfusion,162014140.0,143.0,25.886000000000003,33.4,864.5200000000001,1.2933279331227086
