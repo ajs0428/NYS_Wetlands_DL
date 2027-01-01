@@ -1,0 +1,49 @@
+{
+  "config": "nwiextra10_chmret_leafoff",
+  "mode": "binary",
+  "seed": 3,
+  "class_names": [
+    "WET",
+    "UPL"
+  ],
+  "test_metrics": {
+    "overall_accuracy": 0.8686,
+    "mean_iou": 0.7584,
+    "macro_f1": 0.8617,
+    "per_class": {
+      "WET": {
+        "precision": 0.8591,
+        "recall": 0.8047,
+        "f1": 0.831,
+        "iou": 0.7109,
+        "support": 7024558
+      },
+      "UPL": {
+        "precision": 0.8743,
+        "recall": 0.9114,
+        "f1": 0.8925,
+        "iou": 0.8058,
+        "support": 10468776
+      }
+    }
+  },
+  "confusion_matrix": {
+    "labels": [
+      "WET",
+      "UPL"
+    ],
+    "matrix": [
+      [
+        5652993,
+        1371565
+      ],
+      [
+        927488,
+        9541288
+      ]
+    ]
+  },
+  "best_val_loss": 0.1006,
+  "best_epoch": 29,
+  "checkpoint": "best_binary_unet_bf64_d5_20261231_1735.safetensors"
+}

@@ -1,0 +1,83 @@
+{
+  "config": "nwiextra_chmret_leafoff",
+  "mode": "multiclass",
+  "seed": 2,
+  "class_names": [
+    "EMW",
+    "FSW",
+    "SSW",
+    "UPL"
+  ],
+  "test_metrics": {
+    "overall_accuracy": 0.7802,
+    "mean_iou": 0.5072,
+    "macro_f1": 0.6536,
+    "per_class": {
+      "EMW": {
+        "precision": 0.5589,
+        "recall": 0.6361,
+        "f1": 0.595,
+        "iou": 0.4235,
+        "support": 1770444
+      },
+      "FSW": {
+        "precision": 0.7637,
+        "recall": 0.584,
+        "f1": 0.6619,
+        "iou": 0.4946,
+        "support": 3761596
+      },
+      "SSW": {
+        "precision": 0.4506,
+        "recall": 0.4756,
+        "f1": 0.4627,
+        "iou": 0.301,
+        "support": 1492518
+      },
+      "UPL": {
+        "precision": 0.8721,
+        "recall": 0.9186,
+        "f1": 0.8947,
+        "iou": 0.8095,
+        "support": 10468776
+      }
+    }
+  },
+  "confusion_matrix": {
+    "labels": [
+      "EMW",
+      "FSW",
+      "SSW",
+      "UPL"
+    ],
+    "matrix": [
+      [
+        1126149,
+        4816,
+        149791,
+        489688
+      ],
+      [
+        244840,
+        2196700,
+        614867,
+        705189
+      ],
+      [
+        522925,
+        44383,
+        709773,
+        215437
+      ],
+      [
+        121146,
+        630337,
+        100815,
+        9616478
+      ]
+    ]
+  },
+  "best_val_loss": 0.5355,
+  "best_epoch": 9,
+  "checkpoint": "best_multiclass_unet_bf64_d5_20261230_0638.safetensors"
+}

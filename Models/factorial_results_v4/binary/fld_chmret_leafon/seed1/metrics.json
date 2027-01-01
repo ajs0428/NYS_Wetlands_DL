@@ -1,0 +1,49 @@
+{
+  "config": "fld_chmret_leafon",
+  "mode": "binary",
+  "seed": 1,
+  "class_names": [
+    "WET",
+    "UPL"
+  ],
+  "test_metrics": {
+    "overall_accuracy": 0.8881,
+    "mean_iou": 0.7915,
+    "macro_f1": 0.8831,
+    "per_class": {
+      "WET": {
+        "precision": 0.8689,
+        "recall": 0.8494,
+        "f1": 0.859,
+        "iou": 0.7529,
+        "support": 7024558
+      },
+      "UPL": {
+        "precision": 0.9004,
+        "recall": 0.914,
+        "f1": 0.9072,
+        "iou": 0.8301,
+        "support": 10468776
+      }
+    }
+  },
+  "confusion_matrix": {
+    "labels": [
+      "WET",
+      "UPL"
+    ],
+    "matrix": [
+      [
+        5966618,
+        1057940
+      ],
+      [
+        900227,
+        9568549
+      ]
+    ]
+  },
+  "best_val_loss": 0.094,
+  "best_epoch": 43,
+  "checkpoint": "best_binary_unet_bf64_d5_20261230_1128.safetensors"
+}

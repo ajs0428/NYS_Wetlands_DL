@@ -1,0 +1,208 @@
+[
+  {
+    "timestamp": "2026-12-30T18:48:49",
+    "checkpoint": "best_multiclass_mbfusion_bf64_d5_20261230_1831.ckpt",
+    "kfold": false,
+    "best_epoch": 23,
+    "cost": {
+      "params": 162014140,
+      "trainable_params": 162014140,
+      "epochs_run": 39,
+      "fit_seconds": 1011.1,
+      "sec_per_epoch": 25.92,
+      "batch_size": 16,
+      "precision": "16-mixed"
+    },
+    "best_val_loss": 0.3366,
+    "architecture": "mbfusion",
+    "config": {
+      "arch": "mbfusion",
+      "in_channels": 33,
+      "num_classes": 4,
+      "class_names": [
+        "EMW",
+        "FSW",
+        "SSW",
+        "UPL"
+      ],
+      "base_filters": 64,
+      "depth": 5,
+      "cat_channels": 64,
+      "deep_supervision": false,
+      "branch_indices": {
+        "terrain": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16
+        ],
+        "lidar": [
+          23,
+          24,
+          25,
+          26
+        ],
+        "leafon": [
+          17,
+          18,
+          19,
+          20,
+          21,
+          22
+        ],
+        "leafoff": [
+          27,
+          28,
+          29,
+          30,
+          31,
+          32
+        ]
+      },
+      "branch_widths": {
+        "terrain": 48,
+        "lidar": 32,
+        "leafon": 32,
+        "leafoff": 32
+      },
+      "gate_kernel": 3,
+      "dropout": 0.2,
+      "learning_rate": 0.0001,
+      "weight_decay": 0.0001,
+      "ce_weight": 1.0,
+      "dice_weight": 0.0,
+      "focal_gamma": 2.0,
+      "label_smoothing": 0.0,
+      "batch_size": 16,
+      "seed": 1,
+      "early_stopping_patience": 15,
+      "lr_patience": 5,
+      "precision": "16-mixed",
+      "gradient_clip_val": 1.0,
+      "n_patches": null,
+      "factorial_config": "fld_chmret_leafoff",
+      "classification_mode": "multiclass",
+      "leakage_guard": "huc12",
+      "norm": "p1p99",
+      "nodata_policy": "mask",
+      "mask_bands": [
+        "slope_local",
+        "TPI_local",
+        "Geomorph_local",
+        "meanc_local",
+        "dmv_local",
+        "flowacc",
+        "twi",
+        "hand",
+        "r",
+        "g",
+        "b",
+        "nir",
+        "ndvi",
+        "ndwi",
+        "CHM",
+        "pct_below_1m",
+        "pct_1m_to_5m",
+        "pct_above_5m",
+        "r_lo",
+        "g_lo",
+        "b_lo",
+        "nir_lo",
+        "ndvi_lo",
+        "ndwi_lo"
+      ],
+      "augment_mode": "spectral",
+      "split_file": "test_hucs_v4.json",
+      "split_sha256": "b48ce38255b0931c5dbea3743a3a0cdd43b238a8d90d8d3c0566c8fe2b5d2b10",
+      "train_stats_sha256": "43cec94fb8e9ecbf017da06ec709bb59edd6d0d32c73b531eb181edaf98b15eb",
+      "eval_stats_sha256": "43cec94fb8e9ecbf017da06ec709bb59edd6d0d32c73b531eb181edaf98b15eb"
+    },
+    "data_split": {
+      "train": 1456,
+      "val": 312,
+      "test": 267
+    },
+    "test_metrics": {
+      "overall_accuracy": 0.8188,
+      "mean_iou": 0.5837,
+      "macro_f1": 0.7251,
+      "per_class": {
+        "EMW": {
+          "precision": 0.6873,
+          "recall": 0.7143,
+          "f1": 0.7005,
+          "iou": 0.5391,
+          "support": 1770444
+        },
+        "FSW": {
+          "precision": 0.7514,
+          "recall": 0.6946,
+          "f1": 0.7219,
+          "iou": 0.5648,
+          "support": 3761596
+        },
+        "SSW": {
+          "precision": 0.5506,
+          "recall": 0.5888,
+          "f1": 0.569,
+          "iou": 0.3976,
+          "support": 1492518
+        },
+        "UPL": {
+          "precision": 0.9043,
+          "recall": 0.9139,
+          "f1": 0.909,
+          "iou": 0.8333,
+          "support": 10468776
+        }
+      }
+    },
+    "confusion_matrix": {
+      "labels": [
+        "EMW",
+        "FSW",
+        "SSW",
+        "UPL"
+      ],
+      "matrix": [
+        [
+          1264559,
+          43307,
+          302782,
+          159796
+        ],
+        [
+          33952,
+          2612839,
+          360058,
+          754747
+        ],
+        [
+          198375,
+          317075,
+          878733,
+          98335
+        ],
+        [
+          343051,
+          504049,
+          54484,
+          9567192
+        ]
+      ]
+    }
+  }
+]

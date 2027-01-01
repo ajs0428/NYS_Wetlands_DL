@@ -1,0 +1,127 @@
+[
+  {
+    "timestamp": "2026-12-30T11:57:23",
+    "checkpoint": "best_binary_unet_bf64_d5_20261230_1148.ckpt",
+    "kfold": false,
+    "best_epoch": 19,
+    "cost": {
+      "params": 125269058,
+      "trainable_params": 125269058,
+      "epochs_run": 35,
+      "fit_seconds": 504.8,
+      "sec_per_epoch": 14.42,
+      "batch_size": 16,
+      "precision": "16-mixed"
+    },
+    "best_val_loss": 0.1048,
+    "architecture": "unet",
+    "config": {
+      "arch": "unet",
+      "in_channels": 33,
+      "num_classes": 2,
+      "class_names": [
+        "WET",
+        "UPL"
+      ],
+      "base_filters": 64,
+      "depth": 5,
+      "cat_channels": 64,
+      "deep_supervision": false,
+      "branch_indices": null,
+      "branch_widths": null,
+      "gate_kernel": null,
+      "dropout": 0.2,
+      "learning_rate": 0.0001,
+      "weight_decay": 0.0001,
+      "ce_weight": 1.0,
+      "dice_weight": 0.0,
+      "focal_gamma": 2.0,
+      "label_smoothing": 0.0,
+      "batch_size": 16,
+      "seed": 1,
+      "early_stopping_patience": 15,
+      "lr_patience": 5,
+      "precision": "16-mixed",
+      "gradient_clip_val": 1.0,
+      "n_patches": null,
+      "factorial_config": "nwi_chmret_leafoff",
+      "classification_mode": "binary",
+      "leakage_guard": "huc12",
+      "norm": "p1p99",
+      "nodata_policy": "mask",
+      "mask_bands": [
+        "slope_local",
+        "TPI_local",
+        "Geomorph_local",
+        "meanc_local",
+        "dmv_local",
+        "flowacc",
+        "twi",
+        "hand",
+        "r",
+        "g",
+        "b",
+        "nir",
+        "ndvi",
+        "ndwi",
+        "CHM",
+        "pct_below_1m",
+        "pct_1m_to_5m",
+        "pct_above_5m",
+        "r_lo",
+        "g_lo",
+        "b_lo",
+        "nir_lo",
+        "ndvi_lo",
+        "ndwi_lo"
+      ],
+      "augment_mode": "spectral",
+      "split_file": "test_hucs_v4.json",
+      "split_sha256": "b48ce38255b0931c5dbea3743a3a0cdd43b238a8d90d8d3c0566c8fe2b5d2b10",
+      "train_stats_sha256": "d15414806a5d06aee01bff627acc0e6ea09a529aaded37ed5ecce5d8276a7a05",
+      "eval_stats_sha256": "a8e3b1de72a79efe15a28cad3bf4122e37e2c225120a6b4bb617bdca9ac31fa5"
+    },
+    "data_split": {
+      "train": 1456,
+      "val": 312,
+      "test": 267
+    },
+    "test_metrics": {
+      "overall_accuracy": 0.8643,
+      "mean_iou": 0.7496,
+      "macro_f1": 0.8558,
+      "per_class": {
+        "WET": {
+          "precision": 0.8739,
+          "recall": 0.7738,
+          "f1": 0.8208,
+          "iou": 0.6961,
+          "support": 7024558
+        },
+        "UPL": {
+          "precision": 0.859,
+          "recall": 0.9251,
+          "f1": 0.8908,
+          "iou": 0.8032,
+          "support": 10468776
+        }
+      }
+    },
+    "confusion_matrix": {
+      "labels": [
+        "WET",
+        "UPL"
+      ],
+      "matrix": [
+        [
+          5435497,
+          1589061
+        ],
+        [
+          784293,
+          9684483
+        ]
+      ]
+    }
+  }
+]

@@ -1,0 +1,127 @@
+[
+  {
+    "timestamp": "2026-12-30T15:42:44",
+    "checkpoint": "best_binary_unet_bf64_d5_20261230_1535.ckpt",
+    "kfold": false,
+    "best_epoch": 14,
+    "cost": {
+      "params": 125262658,
+      "trainable_params": 125262658,
+      "epochs_run": 30,
+      "fit_seconds": 404.2,
+      "sec_per_epoch": 13.47,
+      "batch_size": 16,
+      "precision": "16-mixed"
+    },
+    "best_val_loss": 0.1069,
+    "architecture": "unet",
+    "config": {
+      "arch": "unet",
+      "in_channels": 23,
+      "num_classes": 2,
+      "class_names": [
+        "WET",
+        "UPL"
+      ],
+      "base_filters": 64,
+      "depth": 5,
+      "cat_channels": 64,
+      "deep_supervision": false,
+      "branch_indices": null,
+      "branch_widths": null,
+      "gate_kernel": null,
+      "dropout": 0.2,
+      "learning_rate": 0.0001,
+      "weight_decay": 0.0001,
+      "ce_weight": 1.0,
+      "dice_weight": 0.0,
+      "focal_gamma": 2.0,
+      "label_smoothing": 0.0,
+      "batch_size": 16,
+      "seed": 4,
+      "early_stopping_patience": 15,
+      "lr_patience": 5,
+      "precision": "16-mixed",
+      "gradient_clip_val": 1.0,
+      "n_patches": null,
+      "factorial_config": "fld_nolidar_leafon",
+      "classification_mode": "binary",
+      "leakage_guard": "huc12",
+      "norm": "p1p99",
+      "nodata_policy": "mask",
+      "mask_bands": [
+        "slope_local",
+        "TPI_local",
+        "Geomorph_local",
+        "meanc_local",
+        "dmv_local",
+        "flowacc",
+        "twi",
+        "hand",
+        "r",
+        "g",
+        "b",
+        "nir",
+        "ndvi",
+        "ndwi",
+        "CHM",
+        "pct_below_1m",
+        "pct_1m_to_5m",
+        "pct_above_5m",
+        "r_lo",
+        "g_lo",
+        "b_lo",
+        "nir_lo",
+        "ndvi_lo",
+        "ndwi_lo"
+      ],
+      "augment_mode": "spectral",
+      "split_file": "test_hucs_v4.json",
+      "split_sha256": "b48ce38255b0931c5dbea3743a3a0cdd43b238a8d90d8d3c0566c8fe2b5d2b10",
+      "train_stats_sha256": "c5f0b1091f0cd04a65e9ed912754f295b7645d04b5233b70cd08fc719f4ce30b",
+      "eval_stats_sha256": "c5f0b1091f0cd04a65e9ed912754f295b7645d04b5233b70cd08fc719f4ce30b"
+    },
+    "data_split": {
+      "train": 1456,
+      "val": 312,
+      "test": 267
+    },
+    "test_metrics": {
+      "overall_accuracy": 0.8811,
+      "mean_iou": 0.7797,
+      "macro_f1": 0.8756,
+      "per_class": {
+        "WET": {
+          "precision": 0.8631,
+          "recall": 0.8365,
+          "f1": 0.8496,
+          "iou": 0.7385,
+          "support": 7024558
+        },
+        "UPL": {
+          "precision": 0.8925,
+          "recall": 0.911,
+          "f1": 0.9017,
+          "iou": 0.8209,
+          "support": 10468776
+        }
+      }
+    },
+    "confusion_matrix": {
+      "labels": [
+        "WET",
+        "UPL"
+      ],
+      "matrix": [
+        [
+          5876002,
+          1148556
+        ],
+        [
+          931796,
+          9536980
+        ]
+      ]
+    }
+  }
+]

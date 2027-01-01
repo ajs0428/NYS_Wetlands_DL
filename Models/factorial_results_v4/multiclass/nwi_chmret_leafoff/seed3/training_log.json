@@ -1,0 +1,161 @@
+[
+  {
+    "timestamp": "2026-12-30T08:05:01",
+    "checkpoint": "best_multiclass_unet_bf64_d5_20261230_0756.ckpt",
+    "kfold": false,
+    "best_epoch": 18,
+    "cost": {
+      "params": 125269188,
+      "trainable_params": 125269188,
+      "epochs_run": 34,
+      "fit_seconds": 493.8,
+      "sec_per_epoch": 14.52,
+      "batch_size": 16,
+      "precision": "16-mixed"
+    },
+    "best_val_loss": 0.5774,
+    "architecture": "unet",
+    "config": {
+      "arch": "unet",
+      "in_channels": 33,
+      "num_classes": 4,
+      "class_names": [
+        "EMW",
+        "FSW",
+        "SSW",
+        "UPL"
+      ],
+      "base_filters": 64,
+      "depth": 5,
+      "cat_channels": 64,
+      "deep_supervision": false,
+      "branch_indices": null,
+      "branch_widths": null,
+      "gate_kernel": null,
+      "dropout": 0.2,
+      "learning_rate": 0.0001,
+      "weight_decay": 0.0001,
+      "ce_weight": 1.0,
+      "dice_weight": 0.0,
+      "focal_gamma": 2.0,
+      "label_smoothing": 0.0,
+      "batch_size": 16,
+      "seed": 3,
+      "early_stopping_patience": 15,
+      "lr_patience": 5,
+      "precision": "16-mixed",
+      "gradient_clip_val": 1.0,
+      "n_patches": null,
+      "factorial_config": "nwi_chmret_leafoff",
+      "classification_mode": "multiclass",
+      "leakage_guard": "huc12",
+      "norm": "p1p99",
+      "nodata_policy": "mask",
+      "mask_bands": [
+        "slope_local",
+        "TPI_local",
+        "Geomorph_local",
+        "meanc_local",
+        "dmv_local",
+        "flowacc",
+        "twi",
+        "hand",
+        "r",
+        "g",
+        "b",
+        "nir",
+        "ndvi",
+        "ndwi",
+        "CHM",
+        "pct_below_1m",
+        "pct_1m_to_5m",
+        "pct_above_5m",
+        "r_lo",
+        "g_lo",
+        "b_lo",
+        "nir_lo",
+        "ndvi_lo",
+        "ndwi_lo"
+      ],
+      "augment_mode": "spectral",
+      "split_file": "test_hucs_v4.json",
+      "split_sha256": "b48ce38255b0931c5dbea3743a3a0cdd43b238a8d90d8d3c0566c8fe2b5d2b10",
+      "train_stats_sha256": "013117b14387264dab858a03ca91366b7013dbd2045ee92235da75bd13d598c4",
+      "eval_stats_sha256": "43cec94fb8e9ecbf017da06ec709bb59edd6d0d32c73b531eb181edaf98b15eb"
+    },
+    "data_split": {
+      "train": 1456,
+      "val": 312,
+      "test": 267
+    },
+    "test_metrics": {
+      "overall_accuracy": 0.7274,
+      "mean_iou": 0.4063,
+      "macro_f1": 0.5484,
+      "per_class": {
+        "EMW": {
+          "precision": 0.4489,
+          "recall": 0.2722,
+          "f1": 0.3389,
+          "iou": 0.204,
+          "support": 1770444
+        },
+        "FSW": {
+          "precision": 0.7215,
+          "recall": 0.4288,
+          "f1": 0.5379,
+          "iou": 0.3679,
+          "support": 3761596
+        },
+        "SSW": {
+          "precision": 0.4192,
+          "recall": 0.4921,
+          "f1": 0.4527,
+          "iou": 0.2926,
+          "support": 1492518
+        },
+        "UPL": {
+          "precision": 0.796,
+          "recall": 0.9452,
+          "f1": 0.8642,
+          "iou": 0.7609,
+          "support": 10468776
+        }
+      }
+    },
+    "confusion_matrix": {
+      "labels": [
+        "EMW",
+        "FSW",
+        "SSW",
+        "UPL"
+      ],
+      "matrix": [
+        [
+          481851,
+          40266,
+          341133,
+          907194
+        ],
+        [
+          243817,
+          1613070,
+          605386,
+          1299323
+        ],
+        [
+          238881,
+          189264,
+          734404,
+          329969
+        ],
+        [
+          108805,
+          393222,
+          71194,
+          9895555
+        ]
+      ]
+    }
+  }
+]

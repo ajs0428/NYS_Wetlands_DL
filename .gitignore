@@ -134,11 +134,10 @@ R_Code_Analysis/.positron-temp-*
 !Models/results_arch_v2/*/*/seed*/training_log.json
 !Models/results_arch_v2/*/*/seed*/training_history_*.json
 # --- factorial v4 roots (v3 retired 2026-12-16; its files live at tag factorial-v3) (Models/<root>/<mode>/<cell>/seed<k>/) ----------------
-# Same shape as the v2 roots. Two additions, both driven by the three-arm
-# architecture comparison: confusion_matrix.csv, because dl_08b's FSW<->UPL
-# contrast is computed from the per-cell matrix and should be reproducible from a
-# git pull alone; and seed*/gates/*.npz, the fusion gate rasters, which are a
-# deliverable (float16, ~0.5 MB/patch) rather than a debug artifact.
+# Same shape as the v2 roots, plus confusion_matrix.csv, because dl_08b's
+# FSW<->UPL contrast is computed from the per-cell matrix and should be
+# reproducible from a git pull alone. The fusion gate rasters (seed*/gates/*.npz,
+# ~0.6 MB/patch) stay out of git: sync them with rsync. Only gate_summary.json is tracked.
 !Models/factorial_results_v4/
 !Models/results_arch_v4/
 !Models/results_arch_fusion_v4/
@@ -176,10 +175,10 @@ R_Code_Analysis/.positron-temp-*
 !Models/factorial_results_v4/*/*/seed*/shap/*_shap_importance.json
 !Models/results_arch_fusion_v4/*/*/seed*/gates/
 !Models/results_arch_fusion_v4/*/*/seed*/gates/gate_summary.json
-!Models/results_arch_fusion_v4/*/*/seed*/gates/*.npz
 # re-ignore heavy artifacts + generated outputs the globs above would catch:
 Models/**/.ipynb_checkpoints/
 Models/**/figures/
 Models/**/*.png
 Models/**/*.ckpt
 Models/**/*.safetensors
+Models/**/*.npz

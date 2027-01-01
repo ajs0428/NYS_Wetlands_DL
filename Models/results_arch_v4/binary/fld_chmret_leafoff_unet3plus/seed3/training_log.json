@@ -1,0 +1,127 @@
+[
+  {
+    "timestamp": "2026-12-30T21:14:13",
+    "checkpoint": "best_binary_unet3plus_bf64_d5_20261230_2044.ckpt",
+    "kfold": false,
+    "best_epoch": 25,
+    "cost": {
+      "params": 99792140,
+      "trainable_params": 99792140,
+      "epochs_run": 41,
+      "fit_seconds": 1748.5,
+      "sec_per_epoch": 42.65,
+      "batch_size": 16,
+      "precision": "16-mixed"
+    },
+    "best_val_loss": 0.0796,
+    "architecture": "unet3plus",
+    "config": {
+      "arch": "unet3plus",
+      "in_channels": 33,
+      "num_classes": 2,
+      "class_names": [
+        "WET",
+        "UPL"
+      ],
+      "base_filters": 64,
+      "depth": 5,
+      "cat_channels": 64,
+      "deep_supervision": true,
+      "branch_indices": null,
+      "branch_widths": null,
+      "gate_kernel": null,
+      "dropout": 0.2,
+      "learning_rate": 0.0001,
+      "weight_decay": 0.0001,
+      "ce_weight": 1.0,
+      "dice_weight": 0.0,
+      "focal_gamma": 2.0,
+      "label_smoothing": 0.0,
+      "batch_size": 16,
+      "seed": 3,
+      "early_stopping_patience": 15,
+      "lr_patience": 5,
+      "precision": "16-mixed",
+      "gradient_clip_val": 1.0,
+      "n_patches": null,
+      "factorial_config": "fld_chmret_leafoff",
+      "classification_mode": "binary",
+      "leakage_guard": "huc12",
+      "norm": "p1p99",
+      "nodata_policy": "mask",
+      "mask_bands": [
+        "slope_local",
+        "TPI_local",
+        "Geomorph_local",
+        "meanc_local",
+        "dmv_local",
+        "flowacc",
+        "twi",
+        "hand",
+        "r",
+        "g",
+        "b",
+        "nir",
+        "ndvi",
+        "ndwi",
+        "CHM",
+        "pct_below_1m",
+        "pct_1m_to_5m",
+        "pct_above_5m",
+        "r_lo",
+        "g_lo",
+        "b_lo",
+        "nir_lo",
+        "ndvi_lo",
+        "ndwi_lo"
+      ],
+      "augment_mode": "spectral",
+      "split_file": "test_hucs_v4.json",
+      "split_sha256": "b48ce38255b0931c5dbea3743a3a0cdd43b238a8d90d8d3c0566c8fe2b5d2b10",
+      "train_stats_sha256": "a8e3b1de72a79efe15a28cad3bf4122e37e2c225120a6b4bb617bdca9ac31fa5",
+      "eval_stats_sha256": "a8e3b1de72a79efe15a28cad3bf4122e37e2c225120a6b4bb617bdca9ac31fa5"
+    },
+    "data_split": {
+      "train": 1456,
+      "val": 312,
+      "test": 267
+    },
+    "test_metrics": {
+      "overall_accuracy": 0.8848,
+      "mean_iou": 0.785,
+      "macro_f1": 0.8789,
+      "per_class": {
+        "WET": {
+          "precision": 0.8787,
+          "recall": 0.8273,
+          "f1": 0.8522,
+          "iou": 0.7425,
+          "support": 7024558
+        },
+        "UPL": {
+          "precision": 0.8885,
+          "recall": 0.9234,
+          "f1": 0.9056,
+          "iou": 0.8275,
+          "support": 10468776
+        }
+      }
+    },
+    "confusion_matrix": {
+      "labels": [
+        "WET",
+        "UPL"
+      ],
+      "matrix": [
+        [
+          5811475,
+          1213083
+        ],
+        [
+          802188,
+          9666588
+        ]
+      ]
+    }
+  }
+]

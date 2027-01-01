@@ -1,0 +1,62 @@
+{
+  "config": "fld_chmret_leafoff",
+  "mode": "binary",
+  "seed": 1,
+  "checkpoint": "best_binary_mbfusion_bf64_d5_20261230_2144.safetensors",
+  "branches": [
+    "terrain",
+    "lidar",
+    "leafon",
+    "leafoff"
+  ],
+  "n_patches": 8,
+  "patches": [
+    "ADK_WCT_AJS_cluster_123_huc_043001010105_patch_1_256m.tif",
+    "ADK_WCT_AJS_cluster_123_huc_043001010105_patch_2_256m.tif",
+    "ADK_WCT_AJS_cluster_123_huc_043001010105_patch_3_256m.tif",
+    "ADK_WCT_AJS_cluster_123_huc_043001010105_patch_4_256m.tif",
+    "ADK_WCT_AJS_cluster_123_huc_043001010105_patch_5_256m.tif",
+    "ADK_WCT_AJS_cluster_123_huc_043001010105_patch_6_256m.tif",
+    "ADK_WCT_AJS_cluster_123_huc_043001010105_patch_7_256m.tif",
+    "DLv3_AJS_cluster_60_huc_042900030501_patch_10_256m.tif"
+  ],
+  "mean_gate": {
+    "level0": {
+      "terrain": 0.314361,
+      "lidar": 0.176056,
+      "leafon": 0.224913,
+      "leafoff": 0.28467
+    },
+    "level1": {
+      "terrain": 0.331098,
+      "lidar": 0.193118,
+      "leafon": 0.228972,
+      "leafoff": 0.246812
+    },
+    "level2": {
+      "terrain": 0.541788,
+      "lidar": 0.238924,
+      "leafon": 0.14252,
+      "leafoff": 0.076767
+    },
+    "level3": {
+      "terrain": 0.702814,
+      "lidar": 0.250445,
+      "leafon": 0.014661,
+      "leafoff": 0.03208
+    },
+    "level4": {
+      "terrain": 0.514222,
+      "lidar": 0.119241,
+      "leafon": 0.316943,
+      "leafoff": 0.049594
+    },
+    "level5": {
+      "terrain": 0.430475,
+      "lidar": 0.189175,
+      "leafon": 0.360881,
+      "leafoff": 0.019469
+    }
+  },
+  "note": "Means are provenance, NOT a branch-importance ranking: proj is a 1x1 conv, so a branch with modest gates but large weights can still dominate. Compare gates WITHIN a branch across space; take overall branch importance from SHAP."
+}
