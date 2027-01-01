@@ -168,7 +168,9 @@ def run_shap(
         split_source = "random"
     random.seed(seed)
     bg_files = random.sample(train_files, min(n_background, len(train_files)))
-    test_files = random.sample(test_files, min(n_test, len(test_files)))
+    # Own RNG: random.sample above consumes a pool-size-dependent amount of state,
+    # so sharing it gave configs with larger train pools different test patches.
+    test_files = random.Random(seed).sample(test_files, min(n_test, len(test_files)))
 
     bg_dataset = WetlandPatchDataset(bg_files, stats_path, augment=False)
     test_dataset = WetlandPatchDataset(test_files, stats_path, augment=False)
